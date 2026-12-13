@@ -19,7 +19,7 @@ import (
 	"strings"
 )
 
-const version = "1.0.0-rc.1"
+const version = "1.0.0-rc.2"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)
@@ -468,7 +468,9 @@ type Move struct {
 }
 type Journal struct {
 	Folder string `json:"folder"`
-	Moves  []Move `json:"moves"`
+	Moves []Move `json:"moves"`
+	Schema int `json:"schema,omitempty"`
+	Fingerprints map[string]RecoveryFingerprint `json:"fingerprints,omitempty"`
 }
 
 func plan(g, folder string, selected []string) (Journal, error) {

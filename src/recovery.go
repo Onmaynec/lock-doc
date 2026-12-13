@@ -89,7 +89,7 @@ func validateJournal(g string, j Journal) error {
 			links[l] = true
 		}
 	}
-	return nil
+	return validateRecoveryFingerprints(j)
 }
 
 // Exclusive creation, sync file contents, then publish the journal before
@@ -236,6 +236,13 @@ func stageUnlocked(g string, j Journal) (bool,error) {
 		}
 	}
 	b := backup(g)
+	if exists(b) {
+		return false, errors.New("сначала завершите предыдущую сессию")
+	}
+	fmt.Printf("  Контрольные суммы исходных VPK (%d файлов); дождитесь окончания чтения.\n", len(j.Moves))
+	if err := fingerprintJournal(folder, &j); err != nil {
+		return false, err
+	}
 	if err := os.Mkdir(b,0700); err != nil {
 		return false,err
 	}
@@ -274,33 +281,10 @@ func restoreUnlocked(g string) error {
 	j, err := loadJournal(g)
 	if err != nil { return err }
 	folder := filepath.Join(citadel(g),j.Folder)
-	linksPending := exists(filepath.Join(b,"stage.done")) && !exists(filepath.Join(b,"links.cleared"))
-	// Before changing anything, check every active link and every original.
-	activeLinks := map[string]string{}
-	if linksPending {
-		for _, m := range j.Moves {
-			if m.Link == "" { continue }
-			p, original := filepath.Join(folder,m.Link),filepath.Join(b,m.Original)
-			if exists(p) && (!regular(p) || !regular(original) || !same(p,original)) {
-				return fmt.Errorf("активный VPK изменён; перезапись запрещена: %s",p)
-			}
-			activeLinks[strings.ToLower(m.Link)] = original
-		}
-	}
-	for _,m := range j.Moves {
-		src,dst := filepath.Join(b,m.Original),filepath.Join(folder,m.Original)
-		if exists(src) {
-			if !regular(src) { return fmt.Errorf("некорректный оригинал: %s",src) }
-			if exists(dst) {
-				if !regular(dst) { return fmt.Errorf("конфликт отката: %s",dst) }
-				linked, ok := activeLinks[strings.ToLower(m.Original)]
-				if !(ok && same(dst,linked)) && !same(src,dst) {
-					return fmt.Errorf("конфликт отката, оригиналы сохранены: %s",dst)
-				}
-			}
-		} else if !regular(dst) || linksPending {
-			return fmt.Errorf("отсутствует оригинал: %s",m.Original)
-		}
+	linksPending, err := preflightRestore(g,b,j)
+	if err != nil { return err }
+	if j.Schema == 0 {
+		warn("Журнал старой версии: исходные SHA-256 отсутствуют; проверка содержимого невозможна.")
 	}
 	if err = os.Remove(filepath.Join(b,"active.done")); err != nil && !os.IsNotExist(err) { return err }
 	if linksPending {
@@ -334,4 +318,40 @@ func restoreUnlocked(g string) error {
 	}
 	if err = os.Remove(journal); err != nil { return err }
 	return os.Remove(b)
+}
+
+func preflightRestore(g, b string, j Journal) (bool, error) {
+	folder := filepath.Join(citadel(g),j.Folder)
+	linksPending := exists(filepath.Join(b,"stage.done")) && !exists(filepath.Join(b,"links.cleared"))
+	// Before changing anything, check every active link and every original.
+	activeLinks := map[string]string{}
+	if linksPending {
+		for _, m := range j.Moves {
+			if m.Link == "" { continue }
+			p, original := filepath.Join(folder,m.Link),filepath.Join(b,m.Original)
+			if exists(p) && (!regular(p) || !regular(original) || !same(p,original)) {
+				return false, fmt.Errorf("активный VPK изменён; перезапись запрещена: %s",p)
+			}
+			activeLinks[strings.ToLower(m.Link)] = original
+		}
+	}
+	for _,m := range j.Moves {
+		src,dst := filepath.Join(b,m.Original),filepath.Join(folder,m.Original)
+		if exists(src) {
+			if !regular(src) { return false, fmt.Errorf("некорректный оригинал: %s",src) }
+			if exists(dst) {
+				if !regular(dst) { return false, fmt.Errorf("конфликт отката: %s",dst) }
+				linked, ok := activeLinks[strings.ToLower(m.Original)]
+				if !(ok && same(dst,linked)) && !same(src,dst) {
+					return false, fmt.Errorf("конфликт отката, оригиналы сохранены: %s",dst)
+				}
+			}
+		} else if !regular(dst) || linksPending {
+			return false, fmt.Errorf("отсутствует оригинал: %s",m.Original)
+		}
+	}
+	if err := verifyRecoveryFingerprints(folder,b,j); err != nil {
+		return false,err
+	}
+	return linksPending,nil
 }
