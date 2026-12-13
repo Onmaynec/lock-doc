@@ -1,0 +1,118 @@
+name: LockDoctor CI and Release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - run: go test -count=1 ./...
+      - run: go vet ./...
+      - name: Compile Windows x64
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go build -trimpath -o ../LockDoctor.exe .
+
+  release:
+    name: Publish new version
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: lockdoctor-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/go.mod
+          cache: false
+      - name: Validate version and check for existing release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION | tr -d '\r\n')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fqx "const version = \"$version\"" src/main.go
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq "$tag" <<< "$releases"; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "Release $tag already exists; no assets will be modified."
+            exit 0
+          fi
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Tag $tag already exists without a release; inspect it manually."
+            exit 1
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Build and package
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p package
+          (cd src && go build -trimpath -ldflags='-s -w' -o ../package/LockDoctor.exe .)
+          cp Start.cmd README-RU.txt README.md CHANGELOG.md VERSION package/
+          cp -R src package/
+          (cd package && sha256sum LockDoctor.exe > SHA256.txt)
+          printf 'Commit: %s\nToolchain: %s\nBuilt by GitHub Actions.\n' "$GITHUB_SHA" "$(go version)" > package/BUILD.txt
+          zipfile="LockDoctor-${TAG#v}-win-x64.zip"
+          (cd package && zip -qr "../$zipfile" .)
+          sha256sum "$zipfile" > "$zipfile.sha256"
+      - name: Publish release and checksum
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          zipfile="LockDoctor-${TAG#v}-win-x64.zip"
+          notes="$(awk -F'|' -v tag="$TAG" '$2 ~ ("^ *" tag " *$") {print $3 ": " $4; exit}' CHANGELOG.md)"
+          printf '%s\n\nBuilt from commit %s by GitHub Actions. Tests and go vet passed on hosted Windows and Linux runners. Real Deadlock gameplay is not covered. Unsigned Windows x64 executable.\n' "$notes" "$GITHUB_SHA" > release-notes.md
+          flags=()
+          if [[ "$TAG" == v0.* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" "$zipfile" "$zipfile.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LockDoctor $TAG" --notes-file release-notes.md "${flags[@]}"
