@@ -1,1 +1,1 @@
-v1.0.0-rc.4: GitHub Actions is authoritative for unit tests, vet, Windows binary smoke test and package checks. Manual acceptance remains pending.
+v1.0.0-rc.5: see GitHub Actions for unit tests, vet, Windows selftest and synthetic acceptance report. Manual acceptance remains pending.

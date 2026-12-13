@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0-rc.4"
+const version = "1.0.0-rc.5"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)

@@ -58,6 +58,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Selftest failed" }
           $report = Get-Content ../selftest.json -Raw | ConvertFrom-Json
           if ($report.version -ne $expected -or $report.passed.Count -ne 5 -or $report.error) { throw "Unexpected selftest report" }
+      - name: Run synthetic acceptance suite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & ../LockDoctor.exe -plain -mode acceptance -out ../acceptance-ci.json
+          if ($LASTEXITCODE -ne 0) { throw "Acceptance suite failed" }
+          $r = Get-Content ../acceptance-ci.json -Raw | ConvertFrom-Json
+          $passed = @($r.checks | Where-Object { $_.status -eq 'pass' })
+          $failed = @($r.checks | Where-Object { $_.status -eq 'fail' })
+          if ($r.scope -ne 'synthetic' -or $passed.Count -ne 5 -or $failed.Count -ne 0) { throw "Unexpected acceptance report" }
       - name: Preserve tested binary
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
@@ -66,6 +76,7 @@ jobs:
           path: |
             LockDoctor.exe
             selftest.json
+            acceptance-ci.json
           if-no-files-found: error
           retention-days: 7
 
@@ -133,7 +144,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p package
-          cp tested/LockDoctor.exe tested/selftest.json package/
+          cp tested/LockDoctor.exe tested/selftest.json tested/acceptance-ci.json package/
           cp Start.cmd README-RU.txt README.md CHANGELOG.md VERSION ACCEPTANCE.md SECURITY.md package/
           cp -R src package/
           (cd package && sha256sum LockDoctor.exe > SHA256.txt)
@@ -153,7 +164,7 @@ jobs:
           unzip -tq "$zipfile"
           mkdir verified
           unzip -q "$zipfile" -d verified
-          for f in LockDoctor.exe SHA256.txt VERSION BUILD.txt selftest.json Start.cmd README.md README-RU.txt CHANGELOG.md ACCEPTANCE.md SECURITY.md src/go.mod; do
+          for f in LockDoctor.exe SHA256.txt VERSION BUILD.txt selftest.json acceptance-ci.json Start.cmd README.md README-RU.txt CHANGELOG.md ACCEPTANCE.md SECURITY.md src/go.mod; do
             test -s "verified/$f"
           done
           (cd verified && sha256sum -c SHA256.txt)
@@ -161,6 +172,7 @@ jobs:
           test "$(tr -d '\r\n' < verified/VERSION)" = "${TAG#v}"
           test "$(jq -r '.version' verified/selftest.json)" = "${TAG#v}"
           jq -e '(.passed | length) == 5 and (.error // "") == ""' verified/selftest.json
+          jq -e --arg version "${TAG#v}" '.version == $version and .scope == "synthetic" and ([.checks[] | select(.status == "pass")] | length) == 5 and ([.checks[] | select(.status == "fail")] | length) == 0' verified/acceptance-ci.json
       - name: Publish release and checksum
         if: steps.version.outputs.publish == 'true'
         shell: bash
