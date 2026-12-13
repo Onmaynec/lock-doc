@@ -70,6 +70,7 @@ func menu(g string) {
 	fmt.Println("  [13] База сценариев диагностики")
 	fmt.Println("  [14] Сохранить снимок модов до обновления")
 	fmt.Println("  [15] Проверить изменения после обновления")
+	fmt.Println("  [16] Системная диагностика Windows и Deadlock")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -452,12 +453,13 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
 	out := flag.String("out", "", "новый JSON-файл отчёта или снимка")
 	baseline := flag.String("baseline", "", "снимок до обновления (updates)")
 	logPath := flag.String("log", "", "путь к текстовому журналу (logs/repair)")
 	interactive := flag.Bool("interactive", false, "разрешить интерактивный контрольный тест (repair)")
+	launchOptions := flag.String("launch-options", "", "параметры запуска Steam для анализа (system)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
 	flag.Parse()
 	if *plain {
@@ -473,6 +475,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "system":
+		return systemUI(g, *launchOptions, *out)
 	case "snapshot":
 		return snapshotUI(g, *out)
 	case "updates":
@@ -579,6 +583,10 @@ func run() error {
 				out := strings.Trim(ask("  Новый JSON отчёта (Enter — без сохранения): "), `"`)
 				failure(updatesUI(g, p, out))
 			}
+		case "16":
+			v := ask("  Параметры запуска Steam (Enter — пропустить): ")
+			out := strings.Trim(ask("  Новый JSON-отчёт (Enter — без сохранения): "), `"`)
+			failure(systemUI(g, v, out))
 		case "0", "":
 			return nil
 		default:
