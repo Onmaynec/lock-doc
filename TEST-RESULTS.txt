@@ -34,6 +34,32 @@
 --- PASS: TestCancelSearch (0.00s)
 === RUN   TestFindInvalidChoice
 --- PASS: TestFindInvalidChoice (0.00s)
+=== RUN   TestLogFatalPanorama
+--- PASS: TestLogFatalPanorama (0.00s)
+=== RUN   TestLogOtherResources
+--- PASS: TestLogOtherResources (0.00s)
+=== RUN   TestLogCategories
+--- PASS: TestLogCategories (0.00s)
+=== RUN   TestLogBenign
+--- PASS: TestLogBenign (0.00s)
+=== RUN   TestLogRetainFatal
+--- PASS: TestLogRetainFatal (0.00s)
+=== RUN   TestLogBoundedTail
+--- PASS: TestLogBoundedTail (0.09s)
+=== RUN   TestLogUTF16
+--- PASS: TestLogUTF16 (0.00s)
+=== RUN   TestLogRejectBinary
+--- PASS: TestLogRejectBinary (0.00s)
+=== RUN   TestLogDiscovery
+--- PASS: TestLogDiscovery (0.00s)
+=== RUN   TestLogCorrelation
+--- PASS: TestLogCorrelation (0.00s)
+=== RUN   TestLogTargetLimit
+--- PASS: TestLogTargetLimit (0.00s)
+=== RUN   TestLogEvidence
+--- PASS: TestLogEvidence (0.00s)
+=== RUN   TestLogRejectDump
+--- PASS: TestLogRejectDump (0.00s)
 === RUN   TestParseVPK
 --- PASS: TestParseVPK (0.00s)
 === RUN   TestTarget
@@ -65,9 +91,10 @@
 === RUN   TestAllDisabledRestore
 --- PASS: TestAllDisabledRestore (0.00s)
 PASS
-ok  	lockdoctor	0.013s
+ok  	lockdoctor	0.114s
 
-go vet ./...: OK
-Windows x64 cross-build: OK
-Linux synthetic menu and conflict JSON smoke test: OK
-Real Windows / Deadlock: not tested
+---
+go vet ./...: PASS
+Windows amd64 cross-build: PASS
+Linux CLI smoke test (synthetic installation, log discovery, VPK matching, JSON): PASS
+Real Windows / Deadlock: NOT TESTED

@@ -64,6 +64,7 @@ func menu(g string) {
 	fmt.Println("  [8] Проверка целостности VPK (границы / CRC32)")
 	fmt.Println("  [9] Сопоставить VPK с отчётом менеджера модов")
 	fmt.Println("  [10] Сравнить ресурсы модов: конфликты и дубликаты")
+	fmt.Println("  [11] Анализ журналов вылета и поиск подозрительных модов")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -446,9 +447,10 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
-	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts)")
+	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts/logs)")
+	logPath := flag.String("log", "", "путь к текстовому журналу (logs)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
 	flag.Parse()
 	if *plain {
@@ -460,6 +462,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "logs":
+		return logsUI(g, *logPath, *out, false)
 	case "conflicts":
 		return conflictUI(g, *deep, *out)
 	case "audit":
@@ -541,6 +545,8 @@ func run() error {
 			deep := yes("  Проверить реальное содержимое пересечений SHA-256? (нет — CRC/размер из индекса)")
 			out := strings.Trim(ask("  Путь нового JSON-отчёта (Enter — без сохранения): "), `"`)
 			failure(conflictUI(g, deep, out))
+		case "11":
+			failure(logsUI(g, "", "", true))
 		case "0", "":
 			return nil
 		default:
