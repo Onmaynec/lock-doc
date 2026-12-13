@@ -1,3 +1,3 @@
 # Build provenance
 
-RC.4 packages the Windows executable tested by the Windows CI job, transferred using a run-scoped artifact. BUILD.txt identifies the source commit and release job Go toolchain; selftest.json records the binary smoke test. SHA256.txt covers EXE; separate .sha256 covers ZIP. The release job compares the packaged binary to the tested artifact and verifies the archive before publishing. No binary tracked.
+RC.5 packages the Windows executable tested by Windows CI from the same run artifact. BUILD.txt identifies the source commit; selftest.json and acceptance-ci.json are synthetic CI reports. SHA256.txt covers EXE; separate .sha256 covers ZIP. No binary tracked. Historical releases remain unchanged.

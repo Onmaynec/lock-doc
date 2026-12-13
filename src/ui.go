@@ -425,7 +425,7 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, tui, text, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system, recovery-status, selftest")
+	mode := flag.String("mode", "menu", "menu, tui, text, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system, recovery-status, selftest, acceptance")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
 	out := flag.String("out", "", "новый JSON-файл отчёта или снимка")
 	baseline := flag.String("baseline", "", "снимок до обновления (updates)")
@@ -441,6 +441,9 @@ func run() error {
 	}
 	if *plain {
 		colorful = false
+	}
+	if *mode == "acceptance" {
+		return acceptanceUI(*game, *out)
 	}
 	if *mode == "selftest" {
 		if *game != "" { return errors.New("selftest не принимает путь реальной игры") }
