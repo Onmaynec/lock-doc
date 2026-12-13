@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(cat VERSION | tr -d '\r\n')"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
           grep -Fqx "const version = \"$version\"" src/main.go
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -111,8 +111,8 @@ jobs:
         run: |
           set -euo pipefail
           zipfile="LockDoctor-${TAG#v}-win-x64.zip"
-          notes="$(awk -F'|' -v tag="$TAG" '$2 ~ ("^ *" tag " *$") {print $3 ": " $4; exit}' CHANGELOG.md)"
+          notes="$(awk -F'|' -v tag="$TAG" '{v=$2; gsub(/^ +| +$/, "", v); if (v == tag) {print $3 ": " $4; exit}}' CHANGELOG.md)"
           printf '%s\n\nBuilt from commit %s by GitHub Actions. Tests and go vet passed on hosted Windows and Linux runners. Real Deadlock gameplay is not covered. Unsigned Windows x64 executable.\n' "$notes" "$GITHUB_SHA" > release-notes.md
           flags=()
-          if [[ "$TAG" == v0.* ]]; then flags+=(--prerelease); fi
+          if [[ "$TAG" == v0.* || "$TAG" == *-rc.* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" "$zipfile" "$zipfile.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LockDoctor $TAG" --notes-file release-notes.md "${flags[@]}"

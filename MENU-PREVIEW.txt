@@ -1,4 +1,4 @@
-LOCKDOCTOR / 0.9.0 / Repair, not Reinstall
+LOCKDOCTOR / 1.0.0-rc.1 / Repair, not Reinstall
 Игра: D:\SteamLibrary\steamapps\common\Deadlock
 + Нет активной сессии восстановления
 ────────────────────────────────────────────────────────────

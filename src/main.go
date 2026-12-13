@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +19,7 @@ import (
 	"strings"
 )
 
-const version = "0.9.0"
+const version = "1.0.0-rc.1"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)
@@ -534,86 +533,6 @@ func planWithGaps(g, folder string, selected []string, allowGaps bool) (Journal,
 	return j, nil
 }
 func backup(g string) string { return filepath.Join(citadel(g), backupName) }
-func writeJournal(b string, j Journal) error {
-	data, e := json.MarshalIndent(j, "", "  ")
-	if e != nil {
-		return e
-	}
-	return os.WriteFile(filepath.Join(b, "journal.json"), data, 0600)
-}
-func marker(b, name string) error { return os.WriteFile(filepath.Join(b, name), []byte("1"), 0600) }
-func loadJournal(g string) (Journal, error) {
-	var j Journal
-	b := backup(g)
-	data, e := os.ReadFile(filepath.Join(b, "journal.json"))
-	if e != nil {
-		return j, e
-	}
-	if e = json.Unmarshal(data, &j); e != nil {
-		return j, e
-	}
-	p := filepath.Join(citadel(g), j.Folder)
-	if !inside(citadel(g), p) || filepath.IsAbs(j.Folder) || j.Folder == "." {
-		return j, errors.New("некорректная папка восстановления")
-	}
-	parts := strings.Split(j.Folder, string(os.PathSeparator))
-	if !addonName.MatchString(parts[0]) || filepath.Clean(j.Folder) != j.Folder {
-		return j, errors.New("некорректная папка восстановления")
-	}
-	real, e := filepath.EvalSymlinks(p)
-	if e != nil || !strings.EqualFold(real, p) {
-		return j, errors.New("папка восстановления изменена или является ссылкой")
-	}
-	real, e = filepath.EvalSymlinks(b)
-	if e != nil || !strings.EqualFold(real, b) {
-		return j, errors.New("резервная папка является ссылкой")
-	}
-	seen := map[string]bool{}
-	links := map[string]bool{}
-	if len(j.Moves) == 0 {
-		return j, errors.New("пустой план восстановления")
-	}
-	for _, m := range j.Moves {
-		if !numFile.MatchString(m.Original) || seen[strings.ToLower(m.Original)] || m.Link != "" && (!numFile.MatchString(m.Link) || links[strings.ToLower(m.Link)]) {
-			return j, errors.New("некорректные имена файлов восстановления")
-		}
-		seen[strings.ToLower(m.Original)] = true
-		if m.Link != "" {
-			links[strings.ToLower(m.Link)] = true
-		}
-	}
-	return j, nil
-}
-func stage(g string, j Journal) error {
-	b := backup(g)
-	if e := os.Mkdir(b, 0700); e != nil {
-		return e
-	}
-	if e := writeJournal(b, j); e != nil {
-		return e
-	}
-	folder := filepath.Join(citadel(g), j.Folder)
-	for _, m := range j.Moves {
-		src, dst := filepath.Join(folder, m.Original), filepath.Join(b, m.Original)
-		if !regular(src) || exists(dst) {
-			return fmt.Errorf("неожиданное состояние файла: %s", src)
-		}
-		if e := os.Rename(src, dst); e != nil {
-			return e
-		}
-	}
-	if e := marker(b, "stage.done"); e != nil {
-		return e
-	}
-	for _, m := range j.Moves {
-		if m.Link != "" {
-			if e := os.Link(filepath.Join(b, m.Original), filepath.Join(folder, m.Link)); e != nil {
-				return fmt.Errorf("не удалось создать жёсткую ссылку: %w", e)
-			}
-		}
-	}
-	return marker(b, "active.done")
-}
 func same(a, b string) bool {
 	x, e := os.Stat(a)
 	if e != nil {
@@ -621,74 +540,6 @@ func same(a, b string) bool {
 	}
 	y, e := os.Stat(b)
 	return e == nil && os.SameFile(x, y)
-}
-func restore(g string) error {
-	b := backup(g)
-	j, e := loadJournal(g)
-	if e != nil {
-		return e
-	}
-	folder := filepath.Join(citadel(g), j.Folder)
-	if e = os.Remove(filepath.Join(b, "active.done")); e != nil && !os.IsNotExist(e) {
-		return e
-	}
-	if exists(filepath.Join(b, "stage.done")) && !exists(filepath.Join(b, "links.cleared")) {
-		for _, m := range j.Moves {
-			if m.Link == "" {
-				continue
-			}
-			p := filepath.Join(folder, m.Link)
-			if exists(p) && (!regular(p) || !same(p, filepath.Join(b, m.Original))) {
-				return fmt.Errorf("активный VPK изменён; перезапись запрещена: %s", p)
-			}
-		}
-		for _, m := range j.Moves {
-			if m.Link != "" {
-				p := filepath.Join(folder, m.Link)
-				if exists(p) {
-					if !same(p, filepath.Join(b, m.Original)) {
-						return fmt.Errorf("активный VPK изменён: %s", p)
-					}
-					if e = os.Remove(p); e != nil {
-						return e
-					}
-				}
-			}
-		}
-		if e = marker(b, "links.cleared"); e != nil {
-			return e
-		}
-	}
-	for _, m := range j.Moves {
-		src, dst := filepath.Join(b, m.Original), filepath.Join(folder, m.Original)
-		if exists(src) {
-			if !regular(src) || exists(dst) {
-				return fmt.Errorf("конфликт отката, оригиналы сохранены: %s", dst)
-			}
-		} else if !regular(dst) {
-			return fmt.Errorf("отсутствует оригинал: %s", m.Original)
-		}
-	}
-	for _, m := range j.Moves {
-		src, dst := filepath.Join(b, m.Original), filepath.Join(folder, m.Original)
-		if exists(src) {
-			if exists(dst) {
-				return fmt.Errorf("конфликт отката: %s", dst)
-			}
-			if e = os.Rename(src, dst); e != nil {
-				return e
-			}
-		}
-	}
-	for _, n := range []string{"stage.done", "links.cleared"} {
-		if e = os.Remove(filepath.Join(b, n)); e != nil && !os.IsNotExist(e) {
-			return e
-		}
-	}
-	if e = os.Remove(filepath.Join(b, "journal.json")); e != nil {
-		return e
-	}
-	return os.Remove(b)
 }
 func closed() error {
 	if runtime.GOOS != "windows" {
