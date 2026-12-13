@@ -1,1 +1,1 @@
-v1.0.0-rc.3: see GitHub Actions for test, vet and build results. Benchmark is synthetic; no measured real-game speedup claimed. Manual acceptance remains pending.
+v1.0.0-rc.4: GitHub Actions is authoritative for unit tests, vet, Windows binary smoke test and package checks. Manual acceptance remains pending.
