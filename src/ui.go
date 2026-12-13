@@ -108,19 +108,20 @@ func ensureIdle(g string) error {
 	return closed()
 }
 func apply(g string, j Journal) error {
-	if e := ensureIdle(g); e != nil {
-		return e
-	}
-	if e := stage(g, j); e != nil {
-		if exists(backup(g)) {
-			if r := restore(g); r != nil {
-				return fmt.Errorf("изоляция: %v; откат: %w; не удаляйте резервную папку", e, r)
+	return withRecoveryLock(g, func() error {
+		if e := ensureIdle(g); e != nil { return e }
+		created, e := stageUnlocked(g,j)
+		if e != nil {
+			if created {
+				if r := restoreUnlocked(g); r != nil {
+					return fmt.Errorf("изоляция: %v; откат: %w; не удаляйте резервную папку",e,r)
+				}
 			}
+			return e
 		}
-		return e
-	}
-	ok("Временная раскладка создана. Оригиналы сохранены.")
-	return nil
+		ok("Временная раскладка создана. Оригиналы сохранены.")
+		return nil
+	})
 }
 func showPlan(j Journal) {
 	fmt.Println("  Папка: " + j.Folder)

@@ -1,1 +1,1 @@
-v0.9.0: see GitHub Actions for authoritative tests, vet and build results. Real interactive console and Deadlock gameplay require manual validation.
+v1.0.0-rc.1: see GitHub Actions for authoritative tests, vet and build results. Real Deadlock/Windows terminal and abrupt power-loss testing not performed.
