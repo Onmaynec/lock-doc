@@ -16,6 +16,24 @@
 --- PASS: TestJSONNoOverwrite (0.00s)
 === RUN   TestAddonSpace
 --- PASS: TestAddonSpace (0.00s)
+=== RUN   TestConflictIdentical
+--- PASS: TestConflictIdentical (0.00s)
+=== RUN   TestConflictDifferent
+--- PASS: TestConflictDifferent (0.00s)
+=== RUN   TestConflictBadCRC
+--- PASS: TestConflictBadCRC (0.00s)
+=== RUN   TestConflictSeparateProfiles
+--- PASS: TestConflictSeparateProfiles (0.00s)
+=== RUN   TestResourceHashExternal
+--- PASS: TestResourceHashExternal (0.00s)
+=== RUN   TestMinimizeInteraction
+--- PASS: TestMinimizeInteraction (0.00s)
+=== RUN   TestFindMultiple
+--- PASS: TestFindMultiple (0.00s)
+=== RUN   TestCancelSearch
+--- PASS: TestCancelSearch (0.00s)
+=== RUN   TestFindInvalidChoice
+--- PASS: TestFindInvalidChoice (0.00s)
 === RUN   TestParseVPK
 --- PASS: TestParseVPK (0.00s)
 === RUN   TestTarget
@@ -47,9 +65,9 @@
 === RUN   TestAllDisabledRestore
 --- PASS: TestAllDisabledRestore (0.00s)
 PASS
-ok  	lockdoctor	0.023s
+ok  	lockdoctor	0.013s
 
-Windows x64 cross-build: PASS
-go vet Linux / Windows: PASS
-Menu and audit CLI smoke test on synthetic Linux installation: PASS
-Real Windows / Deadlock: NOT TESTED
+go vet ./...: OK
+Windows x64 cross-build: OK
+Linux synthetic menu and conflict JSON smoke test: OK
+Real Windows / Deadlock: not tested

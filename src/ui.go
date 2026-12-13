@@ -54,7 +54,7 @@ func menu(g string) {
 	fmt.Println("\n  ДИАГНОСТИКА")
 	fmt.Println("  [1] Общая проверка модов и архивов")
 	fmt.Println("  [2] Найти ресурс по тексту ошибки / имени файла")
-	fmt.Println("  [3] Пошаговый поиск мода, вызывающего вылет")
+	fmt.Println("  [3] Пошаговый поиск вылета и конфликтующих групп")
 	fmt.Println("\n  ВОССТАНОВЛЕНИЕ")
 	fmt.Println("  [4] Временно изолировать выбранные VPK")
 	fmt.Println("  [5] Откатить изменения LockDoctor")
@@ -63,6 +63,7 @@ func menu(g string) {
 	fmt.Println("\n  ДОПОЛНИТЕЛЬНЫЕ ИНСТРУМЕНТЫ")
 	fmt.Println("  [8] Проверка целостности VPK (границы / CRC32)")
 	fmt.Println("  [9] Сопоставить VPK с отчётом менеджера модов")
+	fmt.Println("  [10] Сравнить ресурсы модов: конфликты и дубликаты")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -388,55 +389,66 @@ func guided(g string) error {
 		warn("Причина в этой группе не подтверждена. Проверьте другие папки или нестандартные моды.")
 		return nil
 	}
-	cur := all
-	for len(cur) > 1 {
-		mid := len(cur) / 2
-		left, right := cur[:mid], cur[mid:]
-		n, e = trial(g, d, complement(all, left), gap, fmt.Sprintf("ТЕСТ ГРУППЫ A: %d из %d", len(left), len(all)))
-		if e != nil {
-			return e
-		}
-		if n == 0 {
-			return nil
-		}
-		if n == 1 {
-			cur = left
-			continue
-		}
-		n, e = trial(g, d, complement(all, right), gap, fmt.Sprintf("ТЕСТ ГРУППЫ B: %d из %d", len(right), len(all)))
-		if e != nil {
-			return e
-		}
-		if n == 0 {
-			return nil
-		}
-		if n == 1 {
-			cur = right
-			continue
-		}
-		warn("По отдельности обе группы работают. Возможен конфликт между модами; единственный виновник не установлен.")
-		return nil
+	tests := 0
+	test := func(keep []string) (int, error) {
+		tests++
+		return trial(g, d, complement(all, keep), gap, fmt.Sprintf("ТЕСТ %d: ВКЛЮЧЕНО %d ИЗ %d", tests, len(keep), len(all)))
 	}
-	heading("НАЙДЕН КАНДИДАТ")
-	fmt.Println("  " + relpath(g, cur[0]))
-	n, e = trial(g, d, cur, gap, "ФИНАЛЬНАЯ ПРОВЕРКА: ВСЕ КРОМЕ КАНДИДАТА")
+	choose := func(group []string) (string, error) {
+		heading("МИНИМАЛЬНАЯ ВОСПРОИЗВОДЯЩАЯ ГРУППА")
+		if len(group) > 1 {
+			warn("Ошибка воспроизводится совместно; отключение отдельного архива не доказывает его неисправность.")
+		}
+		for i, p := range group {
+			fmt.Printf("  [%d] %s\n", i+1, relpath(g, p))
+		}
+		if len(group) == 1 {
+			if yes("  Проверить отключение этого кандидата?") {
+				return group[0], nil
+			}
+			return "", nil
+		}
+		s := ask("  Какой архив отключить для следующего теста? (Enter — отмена): ")
+		if s == "" {
+			return "", nil
+		}
+		i, e := strconv.Atoi(s)
+		if e != nil || i < 1 || i > len(group) {
+			return "", errors.New("неверный номер")
+		}
+		return group[i-1], nil
+	}
+	excluded, verified, e := findRepair(all, test, choose)
 	if e != nil {
 		return e
 	}
-	if n == 2 {
-		ok("По вашим тестам отключение этого архива устраняет ошибку. Все оригиналы возвращены.")
-		fmt.Println("  Отключите соответствующий мод в менеджере. Имя мода может отличаться от имени VPK.")
-	} else if n == 1 {
-		warn("Одного отключения недостаточно: возможны другие неисправные моды или конфликты.")
+	if !verified {
+		warn("Поиск отменён; завершённые тесты откачены.")
+		return nil
 	}
+	heading("ПРОВЕРЕННЫЙ НАБОР ОТКЛЮЧЕНИЯ")
+	for _, p := range excluded {
+		fmt.Println("  " + relpath(g, p))
+	}
+	ok("По вашим тестам ошибка исчезла при отключении этого набора. Оригиналы возвращены.")
+	warn("Набор не обязательно минимален. Это архивы, а не гарантированно отдельные моды.")
+	if yes("  Оставить проверенный набор временно отключённым? (откат — пункт 5)") {
+		j, e := planWithGaps(g, d, excluded, gap)
+		if e != nil {
+			return e
+		}
+		showPlan(j)
+		return apply(g, j)
+	}
+
 	return nil
 }
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit")
-	deep := flag.Bool("deep", false, "проверка CRC32 содержимого (audit)")
-	out := flag.String("out", "", "новый JSON-файл отчёта (audit)")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts")
+	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
+	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
 	flag.Parse()
 	if *plain {
@@ -448,6 +460,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "conflicts":
+		return conflictUI(g, *deep, *out)
 	case "audit":
 		return auditUI(g, *deep, *out)
 	case "scan":
@@ -523,6 +537,10 @@ func run() error {
 					failure(modLookup(g, path, d))
 				}
 			}
+		case "10":
+			deep := yes("  Проверить реальное содержимое пересечений SHA-256? (нет — CRC/размер из индекса)")
+			out := strings.Trim(ask("  Путь нового JSON-отчёта (Enter — без сохранения): "), `"`)
+			failure(conflictUI(g, deep, out))
 		case "0", "":
 			return nil
 		default:
