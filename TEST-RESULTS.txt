@@ -1,3 +1,21 @@
+=== RUN   TestAuditEmbeddedCRC
+--- PASS: TestAuditEmbeddedCRC (0.00s)
+=== RUN   TestAuditExternalCRC
+--- PASS: TestAuditExternalCRC (0.00s)
+=== RUN   TestAuditCRCFailure
+--- PASS: TestAuditCRCFailure (0.00s)
+=== RUN   TestAuditBounds
+--- PASS: TestAuditBounds (0.00s)
+=== RUN   TestAuditMissingExternal
+--- PASS: TestAuditMissingExternal (0.00s)
+=== RUN   TestAuditPreloadOnly
+--- PASS: TestAuditPreloadOnly (0.00s)
+=== RUN   TestImportReport
+--- PASS: TestImportReport (0.00s)
+=== RUN   TestJSONNoOverwrite
+--- PASS: TestJSONNoOverwrite (0.00s)
+=== RUN   TestAddonSpace
+--- PASS: TestAddonSpace (0.00s)
 === RUN   TestParseVPK
 --- PASS: TestParseVPK (0.00s)
 === RUN   TestTarget
@@ -29,5 +47,9 @@
 === RUN   TestAllDisabledRestore
 --- PASS: TestAllDisabledRestore (0.00s)
 PASS
-ok  	lockdoctor	0.018s
-Windows x64 cross-build and go vet: OK. Real Windows/Deadlock not tested.
+ok  	lockdoctor	0.023s
+
+Windows x64 cross-build: PASS
+go vet Linux / Windows: PASS
+Menu and audit CLI smoke test on synthetic Linux installation: PASS
+Real Windows / Deadlock: NOT TESTED

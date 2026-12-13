@@ -20,13 +20,13 @@ import (
 	"strings"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)
 var numFile = regexp.MustCompile(`(?i)^pak([0-9]+)_(dir|[0-9]+)\.vpk$`)
 var shardFile = regexp.MustCompile(`(?i)_[0-9]{3,}\.vpk$`)
-var addonName = regexp.MustCompile(`(?i)^addons[0-9]*$`)
+var addonName = regexp.MustCompile(`(?i)^addons(?:[ ]?[0-9]+)?$`)
 var layoutPattern = regexp.MustCompile(`(?i)((?:panorama|materials|models|particles|sounds|soundevents|scripts|resource|maps|fonts|shaders)[\\/][a-z0-9_\\/ .-]+\.(?:v[a-z0-9_]+|xml|js|css|png|wav|txt|json)(?:_c)?)`)
 var libraryPattern = regexp.MustCompile(`(?i)"path"\s+"([^"]+)"`)
 var installPattern = regexp.MustCompile(`(?i)"installdir"\s+"([^"]+)"`)
@@ -131,8 +131,14 @@ func selectGame(g string) (string, error) {
 }
 
 type Entry struct {
-	Path    string
-	Archive uint16
+	Path      string
+	Archive   uint16
+	CRC       uint32
+	Offset    uint32
+	Length    uint32
+	Preload   []byte
+	DataStart int64
+	DataSize  int64
 }
 
 func readVPK(p string) ([]Entry, error) {
@@ -153,10 +159,23 @@ func readVPK(p string) ([]Entry, error) {
 		return nil, errors.New("неверная сигнатура VPK")
 	}
 	offset := int64(12)
+	var dataSize int64 = s.Size() - offset - int64(h[2])
 	switch h[1] {
 	case 1:
 	case 2:
 		offset = 28
+		var sections [4]uint32
+		if e = binary.Read(f, binary.LittleEndian, &sections); e != nil {
+			return nil, e
+		}
+		dataSize = int64(sections[0])
+		var total int64 = offset + int64(h[2])
+		for _, size := range sections {
+			total += int64(size)
+		}
+		if total > s.Size() {
+			return nil, errors.New("секции VPK выходят за границы файла")
+		}
 	default:
 		return nil, fmt.Errorf("неподдерживаемая версия VPK %d", h[1])
 	}
@@ -213,6 +232,9 @@ func readVPK(p string) ([]Entry, error) {
 				}
 				pre := int(binary.LittleEndian.Uint16(b[pos+4:]))
 				arch := binary.LittleEndian.Uint16(b[pos+6:])
+				crc := binary.LittleEndian.Uint32(b[pos:])
+				entryOffset := binary.LittleEndian.Uint32(b[pos+8:])
+				entryLength := binary.LittleEndian.Uint32(b[pos+12:])
 				if binary.LittleEndian.Uint16(b[pos+16:]) != 0xffff {
 					return nil, errors.New("некорректный конец записи VPK")
 				}
@@ -220,6 +242,7 @@ func readVPK(p string) ([]Entry, error) {
 				if pre > len(b)-pos {
 					return nil, io.ErrUnexpectedEOF
 				}
+				preload := b[pos : pos+pre]
 				pos += pre
 				path := name
 				if ext != " " {
@@ -228,7 +251,7 @@ func readVPK(p string) ([]Entry, error) {
 				if dir != " " {
 					path = dir + "/" + path
 				}
-				out = append(out, Entry{strings.ToLower(strings.ReplaceAll(path, `\`, "/")), arch})
+				out = append(out, Entry{Path: strings.ToLower(strings.ReplaceAll(path, `\`, "/")), Archive: arch, CRC: crc, Offset: entryOffset, Length: entryLength, Preload: preload, DataStart: offset + int64(h[2]), DataSize: dataSize})
 			}
 		}
 	}

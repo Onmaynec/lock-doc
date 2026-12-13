@@ -60,6 +60,9 @@ func menu(g string) {
 	fmt.Println("  [5] Откатить изменения LockDoctor")
 	fmt.Println("  [6] Временно исправить пропуски нумерации")
 	fmt.Println("  [7] Запустить Deadlock через Steam")
+	fmt.Println("\n  ДОПОЛНИТЕЛЬНЫЕ ИНСТРУМЕНТЫ")
+	fmt.Println("  [8] Проверка целостности VPK (границы / CRC32)")
+	fmt.Println("  [9] Сопоставить VPK с отчётом менеджера модов")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -431,7 +434,9 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit")
+	deep := flag.Bool("deep", false, "проверка CRC32 содержимого (audit)")
+	out := flag.String("out", "", "новый JSON-файл отчёта (audit)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
 	flag.Parse()
 	if *plain {
@@ -443,6 +448,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "audit":
+		return auditUI(g, *deep, *out)
 	case "scan":
 		report(g, t, scan(g, t))
 		return nil
@@ -502,6 +509,20 @@ func run() error {
 			failure(repairGaps(g))
 		case "7":
 			failure(launch(g))
+		case "8":
+			deep := yes("  Проверять CRC32 всех ресурсов? (нет — быстрая проверка границ)")
+			out := strings.Trim(ask("  Путь нового JSON-отчёта (Enter — без сохранения): "), `"`)
+			failure(auditUI(g, deep, out))
+		case "9":
+			path := ask("  Путь к сохранённому тексту Local Addon Analysis: ")
+			if path != "" {
+				d, e := pickFolder(g)
+				if e != nil {
+					failure(e)
+				} else if d != "" {
+					failure(modLookup(g, path, d))
+				}
+			}
 		case "0", "":
 			return nil
 		default:
