@@ -26,6 +26,7 @@ type Audit struct {
 	Mode       string         `json:"mode"`
 	Archives   []AuditArchive `json:"archives"`
 	ScanErrors []string       `json:"scan_errors,omitempty"`
+	ElapsedMS int64 `json:"elapsed_ms"`
 }
 
 func (a *AuditArchive) issue(s string) {
@@ -35,6 +36,9 @@ func (a *AuditArchive) issue(s string) {
 	}
 }
 func auditArchive(p string, deep bool) AuditArchive {
+	return auditArchiveBuffered(p,deep,make([]byte, diagnosticBufferSize))
+}
+func auditArchiveBuffered(p string, deep bool, buf []byte) AuditArchive {
 	a := AuditArchive{File: p}
 	if !regular(p) {
 		a.issue("нестандартный файл или ссылка")
@@ -116,7 +120,7 @@ func auditArchive(p string, deep bool) AuditArchive {
 			h := crc32.NewIEEE()
 			h.Write(v.Preload)
 			if v.Length > 0 {
-				if _, e = io.CopyN(h, io.NewSectionReader(f, start+int64(v.Offset), int64(v.Length)), int64(v.Length)); e != nil {
+				if e = copyResource(h, f, start+int64(v.Offset), int64(v.Length), buf); e != nil {
 					a.issue(v.Path + ": " + e.Error())
 					continue
 				}
@@ -130,8 +134,11 @@ func auditArchive(p string, deep bool) AuditArchive {
 	}
 	return a
 }
-func auditGame(g string, deep bool) Audit {
-	a := Audit{Version: version, Created: time.Now().Format(time.RFC3339), Mode: "bounds"}
+func auditGame(g string, deep bool) (a Audit) {
+	started := time.Now()
+	defer func(){ a.ElapsedMS=time.Since(started).Milliseconds() }()
+	buf := make([]byte,diagnosticBufferSize)
+	a = Audit{Version: version, Created: time.Now().Format(time.RFC3339), Mode: "bounds"}
 	if deep {
 		a.Mode = "crc32"
 	}
@@ -153,7 +160,7 @@ func auditGame(g string, deep bool) Audit {
 			if d.IsDir() || !strings.HasSuffix(strings.ToLower(p), ".vpk") || shardFile.MatchString(d.Name()) {
 				return nil
 			}
-			r := auditArchive(p, deep)
+			r := auditArchiveBuffered(p, deep, buf)
 			r.File = relpath(g, p)
 			a.Archives = append(a.Archives, r)
 			fmt.Printf("  [%d] %s: %d/%d, замечаний %d\n", len(a.Archives), r.File, r.Checked, r.Entries, r.Issues)
@@ -209,6 +216,7 @@ func auditUI(g string, deep bool, out string) error {
 		warn(m)
 	}
 	fmt.Printf("\n  Архивов: %d | Ресурсов: %d | Архивов с замечаниями: %d | Замечаний: %d | Ошибок обхода: %d\n", len(a.Archives), entries, bad, count, len(a.ScanErrors))
+	fmt.Printf("  Время проверки: %s\n",time.Duration(a.ElapsedMS)*time.Millisecond)
 	fmt.Println("  Целостность не доказывает совместимость с текущей версией игры.")
 	if out != "" {
 		if e := saveJSON(out, a); e != nil {
