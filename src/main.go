@@ -17,9 +17,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
-const version = "1.0.0-rc.2"
+const version = "1.0.0-rc.3"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)
@@ -136,6 +137,8 @@ type Entry struct {
 	Offset    uint32
 	Length    uint32
 	Preload   []byte
+	PreloadOffset int64
+	PreloadLength int
 	DataStart int64
 	DataSize  int64
 }
@@ -241,6 +244,7 @@ func readVPK(p string) ([]Entry, error) {
 				if pre > len(b)-pos {
 					return nil, io.ErrUnexpectedEOF
 				}
+				preloadOffset := offset + int64(pos)
 				preload := b[pos : pos+pre]
 				pos += pre
 				path := name
@@ -250,7 +254,7 @@ func readVPK(p string) ([]Entry, error) {
 				if dir != " " {
 					path = dir + "/" + path
 				}
-				out = append(out, Entry{Path: strings.ToLower(strings.ReplaceAll(path, `\`, "/")), Archive: arch, CRC: crc, Offset: entryOffset, Length: entryLength, Preload: preload, DataStart: offset + int64(h[2]), DataSize: dataSize})
+				out = append(out, Entry{Path: strings.ToLower(strings.ReplaceAll(path, `\`, "/")), Archive: arch, CRC: crc, Offset: entryOffset, Length: entryLength, Preload: preload, PreloadOffset: preloadOffset, PreloadLength: pre, DataStart: offset + int64(h[2]), DataSize: dataSize})
 			}
 		}
 	}
@@ -301,12 +305,15 @@ type Result struct {
 	Broken     []Hit
 	Collisions []Collision
 	Total      int
+	ElapsedMS int64
 }
 
-func scan(g, target string) Result {
-	var r Result
+func scan(g, target string) (r Result) {
+	started := time.Now()
+	defer func() { r.ElapsedMS = time.Since(started).Milliseconds() }()
 	c := citadel(g)
-	owners := map[string][]string{}
+	firstOwner := map[string]string{}
+	overlaps := map[string][]string{}
 	dirs, e := os.ReadDir(c)
 	if e != nil {
 		r.Errors = append(r.Errors, e.Error())
@@ -353,7 +360,14 @@ func scan(g, target string) Result {
 				if !seenPaths[entry.Path] {
 					seenPaths[entry.Path] = true
 					k := filepath.Dir(p) + "\x00" + entry.Path
-					owners[k] = append(owners[k], p)
+					if files, ok := overlaps[k]; ok {
+						overlaps[k] = append(files,p)
+					} else if first, ok := firstOwner[k]; ok {
+						overlaps[k] = []string{first,p}
+						delete(firstOwner,k)
+					} else {
+						firstOwner[k] = p
+					}
 				}
 				if entry.Archive != 0x7fff && !checked[entry.Archive] && strings.HasSuffix(strings.ToLower(p), "_dir.vpk") {
 					checked[entry.Archive] = true
@@ -397,7 +411,7 @@ func scan(g, target string) Result {
 			}
 		}
 	}
-	for k, v := range owners {
+	for k, v := range overlaps {
 		if len(v) > 1 {
 			r.Collisions = append(r.Collisions, Collision{strings.SplitN(k, "\x00", 2)[1], v})
 		}

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Collision struct {
@@ -54,6 +55,7 @@ func report(g, target string, r Result) {
 	fmt.Printf("  Ошибки чтения/частей:  %d\n", len(r.Errors))
 	fmt.Printf("  Пропуски/структура:    %d\n", len(r.Gaps))
 	fmt.Printf("  Пересечения ресурсов: %d (внутри отдельных папок)\n", len(r.Collisions))
+	fmt.Printf("  Время сканирования:    %s\n", time.Duration(r.ElapsedMS)*time.Millisecond)
 	if target != "all" {
 		fmt.Printf("  Совпадения запроса:    %d\n", len(r.Hits))
 		for i, h := range r.Hits {

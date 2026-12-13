@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 type ResourceCopy struct {
@@ -34,13 +35,17 @@ type ConflictReport struct {
 	Resources int                `json:"resources"`
 	Conflicts []ResourceConflict `json:"overlaps"`
 	Errors    []string           `json:"errors,omitempty"`
+	ElapsedMS int64 `json:"elapsed_ms"`
 }
 
 // Hash the actual bytes of a resource, including preload bytes, without extracting files.
 func resourceHash(p string, e Entry) (string, error) {
+	return resourceHashBuffered(p,e,make([]byte,diagnosticBufferSize))
+}
+func resourceHashBuffered(p string, e Entry, buf []byte) (string, error) {
 	h, c := sha256.New(), crc32.NewIEEE()
 	w := io.MultiWriter(h, c)
-	w.Write(e.Preload)
+	if err := writeResourcePreload(w,p,e,buf); err != nil { return "",err }
 	if e.Length > 0 {
 		source, start, limit := p, e.DataStart, e.DataSize
 		if e.Archive != 0x7fff {
@@ -69,7 +74,7 @@ func resourceHash(p string, e Entry) (string, error) {
 		if start < 0 || end > limit || start+end > st.Size() {
 			return "", fmt.Errorf("ресурс вне границ VPK")
 		}
-		if _, err = io.CopyN(w, io.NewSectionReader(f, start+int64(e.Offset), int64(e.Length)), int64(e.Length)); err != nil {
+		if err = copyResource(w,f,start+int64(e.Offset),int64(e.Length),buf); err != nil {
 			return "", err
 		}
 	}
@@ -101,8 +106,11 @@ func classifyCopies(c []ResourceCopy, deep bool) string {
 	}
 	return "likely_different"
 }
-func conflictScan(g string, deep bool) ConflictReport {
-	r := ConflictReport{Version: version, Mode: "index"}
+func conflictScan(g string, deep bool) (r ConflictReport) {
+	started:=time.Now()
+	defer func(){r.ElapsedMS=time.Since(started).Milliseconds()}()
+	buf:=make([]byte,diagnosticBufferSize)
+	r = ConflictReport{Version: version, Mode: "index"}
 	if deep {
 		r.Mode = "sha256"
 	}
@@ -147,7 +155,7 @@ func conflictScan(g string, deep bool) ConflictReport {
 				}
 				copyInfo := ResourceCopy{File: relpath(g, p), CRC: v.CRC, Size: uint64(v.Length) + uint64(len(v.Preload))}
 				if deep {
-					v.Preload = append([]byte(nil), v.Preload...)
+					v.Preload = nil // keep only offsets, read preload for actual overlaps
 					copyInfo.entry = v
 				}
 				local[v.Path] = copyInfo
@@ -175,7 +183,7 @@ func conflictScan(g string, deep bool) ConflictReport {
 				if cs[i].Error != "" {
 					continue
 				}
-				h, e := resourceHash(filepath.Join(base, cs[i].File), cs[i].entry)
+				h, e := resourceHashBuffered(filepath.Join(base, cs[i].File), cs[i].entry,buf)
 				if e != nil {
 					cs[i].Error = e.Error()
 				} else {
@@ -261,6 +269,7 @@ func conflictUI(g string, deep bool, out string) error {
 	for _, e := range r.Errors {
 		warn(e)
 	}
+	fmt.Printf("  Время сравнения: %s\n",time.Duration(r.ElapsedMS)*time.Millisecond)
 	warn("Разные ресурсы могут быть намеренными заменами. Сравнение только внутри папок; активность профилей и приоритет загрузки не определяются.")
 	if out != "" {
 		if e := saveJSON(out, r); e != nil {
