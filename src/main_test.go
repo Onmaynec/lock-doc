@@ -30,7 +30,13 @@ func fixture(t *testing.T, p string, version uint32, name string, archive uint16
 	}
 }
 func setup(t *testing.T) (string, string) {
-	g := t.TempDir()
+	t.Helper()
+	// Match selectGame: Windows TempDir may contain an 8.3 alias (RUNNER~1).
+	// Keep the production checks against symlinks and junctions intact.
+	g, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := filepath.Join(citadel(g), "addons")
 	if e := os.MkdirAll(d, 0700); e != nil {
 		t.Fatal(e)
@@ -226,5 +232,38 @@ func TestAllDisabledRestore(t *testing.T) {
 	}
 	if e = restore(g); e != nil || !exists(p) {
 		t.Fatal(e)
+	}
+}
+
+func TestSelectGameCanonicalRoot(t *testing.T) {
+	raw := t.TempDir()
+	for _, name := range []string{
+		filepath.Join("game", "citadel", "gameinfo.gi"),
+		filepath.Join("game", "bin", "win64", "deadlock.exe"),
+	} {
+		p := filepath.Join(raw, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := selectGame(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(raw)
+	if err != nil || g != want {
+		t.Fatalf("canonical root = %q, want %q (%v)", g, want, err)
+	}
+	d := filepath.Join(citadel(g), "addons")
+	if err := os.MkdirAll(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(d, "pak01_dir.vpk")
+	fixture(t, p, 2, "test", 0x7fff)
+	if _, err := plan(g, d, []string{p}); err != nil {
+		t.Fatal(err)
 	}
 }
