@@ -30,6 +30,13 @@ jobs:
         with:
           go-version-file: src/go.mod
           cache: false
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < ../VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
+          grep -Fqx "const version = \"$version\"" main.go
       - run: go test -count=1 ./...
       - run: go vet ./...
       - name: Compile Windows x64
@@ -95,7 +102,7 @@ jobs:
           set -euo pipefail
           mkdir -p package
           (cd src && go build -trimpath -ldflags='-s -w' -o ../package/LockDoctor.exe .)
-          cp Start.cmd README-RU.txt README.md CHANGELOG.md VERSION package/
+          cp Start.cmd README-RU.txt README.md CHANGELOG.md VERSION ACCEPTANCE.md SECURITY.md package/
           cp -R src package/
           (cd package && sha256sum LockDoctor.exe > SHA256.txt)
           printf 'Commit: %s\nToolchain: %s\nBuilt by GitHub Actions.\n' "$GITHUB_SHA" "$(go version)" > package/BUILD.txt
