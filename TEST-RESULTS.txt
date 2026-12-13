@@ -1,1 +1,1 @@
-v0.7.0: local Linux go test -count=1 -v ./... passed; 65 PASS lines, no failures; six new snapshot tests. go vet ./... passed. Windows amd64 cross-build passed. No real Deadlock/Windows test performed.
+v0.7.0: local Linux go test -count=1 -v ./... passed; 66 test functions passed, including six new snapshot tests. go vet ./... passed. Windows amd64 cross-build passed. No real Deadlock/Windows test performed.
