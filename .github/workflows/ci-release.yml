@@ -45,7 +45,29 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: '0'
-        run: go build -trimpath -o ../LockDoctor.exe .
+        run: go build -trimpath -ldflags='-s -w' -o ../LockDoctor.exe .
+
+      - name: Smoke test compiled Windows binary
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $expected = (Get-Content ../VERSION -Raw).Trim()
+          $actual = & ../LockDoctor.exe -version
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "Version mismatch" }
+          & ../LockDoctor.exe -plain -mode selftest -out ../selftest.json
+          if ($LASTEXITCODE -ne 0) { throw "Selftest failed" }
+          $report = Get-Content ../selftest.json -Raw | ConvertFrom-Json
+          if ($report.version -ne $expected -or $report.passed.Count -ne 5 -or $report.error) { throw "Unexpected selftest report" }
+      - name: Preserve tested binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-windows-x64
+          path: |
+            LockDoctor.exe
+            selftest.json
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     name: Publish new version
@@ -76,6 +98,10 @@ jobs:
           version="$(cat VERSION | tr -d '\r\n')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
           grep -Fqx "const version = \"$version\"" src/main.go
+          if [[ "$version" == 1.0.0 ]]; then
+            echo "::error::Stable release is blocked until manual acceptance is reviewed and this gate is explicitly removed via PR."
+            exit 1
+          fi
           tag="v$version"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
@@ -90,6 +116,12 @@ jobs:
             exit 1
           fi
           echo "publish=true" >> "$GITHUB_OUTPUT"
+      - name: Download tested binary
+        if: steps.version.outputs.publish == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: tested-windows-x64
+          path: tested
       - name: Build and package
         if: steps.version.outputs.publish == 'true'
         shell: bash
@@ -101,14 +133,34 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p package
-          (cd src && go build -trimpath -ldflags='-s -w' -o ../package/LockDoctor.exe .)
+          cp tested/LockDoctor.exe tested/selftest.json package/
           cp Start.cmd README-RU.txt README.md CHANGELOG.md VERSION ACCEPTANCE.md SECURITY.md package/
           cp -R src package/
           (cd package && sha256sum LockDoctor.exe > SHA256.txt)
-          printf 'Commit: %s\nToolchain: %s\nBuilt by GitHub Actions.\n' "$GITHUB_SHA" "$(go version)" > package/BUILD.txt
+          printf 'Commit: %s\nToolchain: %s\nBuilt and smoke-tested on Windows by GitHub Actions.\n' "$GITHUB_SHA" "$(go version)" > package/BUILD.txt
           zipfile="LockDoctor-${TAG#v}-win-x64.zip"
           (cd package && zip -qr "../$zipfile" .)
           sha256sum "$zipfile" > "$zipfile.sha256"
+      - name: Verify packaged release
+        if: steps.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          zipfile="LockDoctor-${TAG#v}-win-x64.zip"
+          sha256sum -c "$zipfile.sha256"
+          unzip -tq "$zipfile"
+          mkdir verified
+          unzip -q "$zipfile" -d verified
+          for f in LockDoctor.exe SHA256.txt VERSION BUILD.txt selftest.json Start.cmd README.md README-RU.txt CHANGELOG.md ACCEPTANCE.md SECURITY.md src/go.mod; do
+            test -s "verified/$f"
+          done
+          (cd verified && sha256sum -c SHA256.txt)
+          cmp tested/LockDoctor.exe verified/LockDoctor.exe
+          test "$(tr -d '\r\n' < verified/VERSION)" = "${TAG#v}"
+          test "$(jq -r '.version' verified/selftest.json)" = "${TAG#v}"
+          jq -e '(.passed | length) == 5 and (.error // "") == ""' verified/selftest.json
       - name: Publish release and checksum
         if: steps.version.outputs.publish == 'true'
         shell: bash
@@ -119,7 +171,7 @@ jobs:
           set -euo pipefail
           zipfile="LockDoctor-${TAG#v}-win-x64.zip"
           notes="$(awk -F'|' -v tag="$TAG" '{v=$2; gsub(/^ +| +$/, "", v); if (v == tag) {print $3 ": " $4; exit}}' CHANGELOG.md)"
-          printf '%s\n\nBuilt from commit %s by GitHub Actions. Tests and go vet passed on hosted Windows and Linux runners. Real Deadlock gameplay is not covered. Unsigned Windows x64 executable.\n' "$notes" "$GITHUB_SHA" > release-notes.md
+          printf '%s\n\nBuilt from commit %s by GitHub Actions. Tests and go vet passed on hosted Windows and Linux runners. The packaged EXE passed a synthetic Windows smoke test and ZIP integrity checks. Real Deadlock gameplay is not covered. Unsigned Windows x64 executable.\n' "$notes" "$GITHUB_SHA" > release-notes.md
           flags=()
           if [[ "$TAG" == v0.* || "$TAG" == *-rc.* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" "$zipfile" "$zipfile.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LockDoctor $TAG" --notes-file release-notes.md "${flags[@]}"
