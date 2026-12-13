@@ -85,6 +85,10 @@ func fileDigest(p string) (string, int64, error) {
 	if e != nil {
 		return "", 0, e
 	}
+	pathInfo, e := os.Lstat(p)
+	if e != nil || !pathInfo.Mode().IsRegular() || !os.SameFile(after,pathInfo) {
+		return "", 0, fmt.Errorf("путь изменился во время чтения: %s", p)
+	}
 	if n != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return "", 0, fmt.Errorf("файл изменился во время чтения: %s", p)
 	}

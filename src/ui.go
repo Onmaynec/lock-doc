@@ -423,7 +423,7 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, tui, text, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system")
+	mode := flag.String("mode", "menu", "menu, tui, text, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system, recovery-status")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
 	out := flag.String("out", "", "новый JSON-файл отчёта или снимка")
 	baseline := flag.String("baseline", "", "снимок до обновления (updates)")
@@ -445,6 +445,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "recovery-status":
+		return recoveryStatusUI(g, *out)
 	case "system":
 		return systemUI(g, *launchOptions, *out)
 	case "snapshot":
@@ -572,6 +574,9 @@ func run() error {
 			v := ask("  Параметры запуска Steam (Enter — пропустить): ")
 			out := strings.Trim(ask("  Новый JSON-отчёт (Enter — без сохранения): "), `"`)
 			failure(systemUI(g, v, out))
+		case "17":
+			out := strings.Trim(ask("  Новый JSON-отчёт (Enter — без сохранения): "), `"`)
+			failure(recoveryStatusUI(g,out))
 		case "0", "":
 			return nil
 		default:

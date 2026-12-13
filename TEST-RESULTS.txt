@@ -1,1 +1,1 @@
-v1.0.0-rc.1: see GitHub Actions for authoritative tests, vet and build results. Real Deadlock/Windows terminal and abrupt power-loss testing not performed.
+v1.0.0-rc.2: authoritative test, vet and build results in GitHub Actions. Real Deadlock/Windows terminal and abrupt power-loss testing not performed.

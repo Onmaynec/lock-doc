@@ -19,12 +19,12 @@ func TestMenuCatalog(t *testing.T) {
 			seen[a.ID] = true
 		}
 	}
-	for i := 0; i <= 16; i++ {
+	for i := 0; i <= 17; i++ {
 		if _,ok := menuActionByID(strconv.Itoa(i)); !ok {
 			t.Fatal("missing action",i)
 		}
 	}
-	if len(seen) != 17 {
+	if len(seen) != 18 {
 		t.Fatal(seen)
 	}
 }
