@@ -36,7 +36,7 @@ jobs:
           set -euo pipefail
           version="$(tr -d '\r\n' < ../VERSION)"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
-          grep -Fqx "const version = \"$version\"" main.go
+          tr -d '\r' < main.go | grep -Fx "const version = \"$version\""
       - run: go test -count=1 ./...
       - run: go vet ./...
       - name: Compile Windows x64
