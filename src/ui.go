@@ -42,38 +42,7 @@ func relpath(g, p string) string {
 	}
 	return r
 }
-func menu(g string) {
-	heading("L O C K D O C T O R   /   " + version)
-	fmt.Println("  Диагностика и восстановление Deadlock")
-	fmt.Println("  Игра: " + g)
-	if exists(backup(g)) {
-		warn("Есть активная или незавершённая сессия. Сначала откат (5).")
-	} else {
-		ok("Нет активной сессии восстановления")
-	}
-	fmt.Println("\n  БЫСТРЫЙ СТАРТ")
-	fmt.Println(paint("1;32", "  [12] Быстрый ремонт: анализ, рекомендации, контрольный тест"))
-	fmt.Println("\n  ДИАГНОСТИКА")
-	fmt.Println("  [1] Общая проверка модов и архивов")
-	fmt.Println("  [2] Найти ресурс по тексту ошибки / имени файла")
-	fmt.Println("  [3] Пошаговый поиск вылета и конфликтующих групп")
-	fmt.Println("\n  ВОССТАНОВЛЕНИЕ")
-	fmt.Println("  [4] Временно изолировать выбранные VPK")
-	fmt.Println("  [5] Откатить изменения LockDoctor")
-	fmt.Println("  [6] Временно исправить пропуски нумерации")
-	fmt.Println("  [7] Запустить Deadlock через Steam")
-	fmt.Println("\n  ДОПОЛНИТЕЛЬНЫЕ ИНСТРУМЕНТЫ")
-	fmt.Println("  [8] Проверка целостности VPK (границы / CRC32)")
-	fmt.Println("  [9] Сопоставить VPK с отчётом менеджера модов")
-	fmt.Println("  [10] Сравнить ресурсы модов: конфликты и дубликаты")
-	fmt.Println("  [11] Анализ журналов вылета и поиск подозрительных модов")
-	fmt.Println("  [13] База сценариев диагностики")
-	fmt.Println("  [14] Сохранить снимок модов до обновления")
-	fmt.Println("  [15] Проверить изменения после обновления")
-	fmt.Println("  [16] Системная диагностика Windows и Deadlock")
-	fmt.Println("  [0] Выход")
-	rule()
-}
+func menu(g string) { renderTextMenu(g) }
 func report(g, target string, r Result) {
 	heading("РЕЗУЛЬТАТ ДИАГНОСТИКИ")
 	if target != "all" {
@@ -453,7 +422,7 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system")
+	mode := flag.String("mode", "menu", "menu, tui, text, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates, system")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
 	out := flag.String("out", "", "новый JSON-файл отчёта или снимка")
 	baseline := flag.String("baseline", "", "снимок до обновления (updates)")
@@ -506,13 +475,28 @@ func run() error {
 		return guided(g)
 	case "gaps":
 		return repairGaps(g)
-	case "menu":
+	case "menu", "tui", "text":
 	default:
 		return errors.New("неизвестный режим")
 	}
+	useTUI := !*plain && *mode != "text"
+	cursor := menuCursor{}
 	for {
-		menu(g)
-		choice := ask("  Выберите действие › ")
+		var choice string
+		if useTUI {
+			var available bool
+			choice, available = interactiveMenu(g, &cursor)
+			if !available {
+				useTUI = false
+			}
+		}
+		if !useTUI {
+			menu(g)
+			choice = ask("  Выберите действие › ")
+		}
+		if a, found := menuActionByID(choice); found && choice != "0" {
+			fmt.Println("  Открываем: " + a.Title)
+		}
 		switch choice {
 		case "1":
 			heading("СКАНИРОВАНИЕ ВСЕХ МОДОВ")

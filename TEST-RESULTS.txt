@@ -1,1 +1,1 @@
-v0.8.0: see GitHub Actions for authoritative test, vet and build results. Real Deadlock gameplay not tested.
+v0.9.0: see GitHub Actions for authoritative tests, vet and build results. Real interactive console and Deadlock gameplay require manual validation.
