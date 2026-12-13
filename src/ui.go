@@ -68,6 +68,8 @@ func menu(g string) {
 	fmt.Println("  [10] Сравнить ресурсы модов: конфликты и дубликаты")
 	fmt.Println("  [11] Анализ журналов вылета и поиск подозрительных модов")
 	fmt.Println("  [13] База сценариев диагностики")
+	fmt.Println("  [14] Сохранить снимок модов до обновления")
+	fmt.Println("  [15] Проверить изменения после обновления")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -450,9 +452,10 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge, snapshot, updates")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
-	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts/logs/repair)")
+	out := flag.String("out", "", "новый JSON-файл отчёта или снимка")
+	baseline := flag.String("baseline", "", "снимок до обновления (updates)")
 	logPath := flag.String("log", "", "путь к текстовому журналу (logs/repair)")
 	interactive := flag.Bool("interactive", false, "разрешить интерактивный контрольный тест (repair)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
@@ -470,6 +473,10 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "snapshot":
+		return snapshotUI(g, *out)
+	case "updates":
+		return updatesUI(g, *baseline, *out)
 	case "repair":
 		return quickRepair(g, *logPath, *out, *interactive)
 	case "logs":
@@ -561,6 +568,17 @@ func run() error {
 			failure(quickRepair(g, "", "", true))
 		case "13":
 			knowledgeUI()
+		case "14":
+			p := strings.Trim(ask("  Новый файл снимка (Enter — отмена): "), `"`)
+			if p != "" {
+				failure(snapshotUI(g, p))
+			}
+		case "15":
+			p := strings.Trim(ask("  Файл снимка до обновления (Enter — отмена): "), `"`)
+			if p != "" {
+				out := strings.Trim(ask("  Новый JSON отчёта (Enter — без сохранения): "), `"`)
+				failure(updatesUI(g, p, out))
+			}
 		case "0", "":
 			return nil
 		default:
