@@ -51,6 +51,8 @@ func menu(g string) {
 	} else {
 		ok("Нет активной сессии восстановления")
 	}
+	fmt.Println("\n  БЫСТРЫЙ СТАРТ")
+	fmt.Println(paint("1;32", "  [12] Быстрый ремонт: анализ, рекомендации, контрольный тест"))
 	fmt.Println("\n  ДИАГНОСТИКА")
 	fmt.Println("  [1] Общая проверка модов и архивов")
 	fmt.Println("  [2] Найти ресурс по тексту ошибки / имени файла")
@@ -65,6 +67,7 @@ func menu(g string) {
 	fmt.Println("  [9] Сопоставить VPK с отчётом менеджера модов")
 	fmt.Println("  [10] Сравнить ресурсы модов: конфликты и дубликаты")
 	fmt.Println("  [11] Анализ журналов вылета и поиск подозрительных модов")
+	fmt.Println("  [13] База сценариев диагностики")
 	fmt.Println("  [0] Выход")
 	rule()
 }
@@ -447,14 +450,19 @@ func guided(g string) error {
 func run() error {
 	game := flag.String("game", "", "путь к папке Deadlock")
 	target := flag.String("error", "", "ресурс или текст ошибки")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps, audit, conflicts, logs, repair, knowledge")
 	deep := flag.Bool("deep", false, "проверка содержимого (audit/conflicts)")
-	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts/logs)")
-	logPath := flag.String("log", "", "путь к текстовому журналу (logs)")
+	out := flag.String("out", "", "новый JSON-файл отчёта (audit/conflicts/logs/repair)")
+	logPath := flag.String("log", "", "путь к текстовому журналу (logs/repair)")
+	interactive := flag.Bool("interactive", false, "разрешить интерактивный контрольный тест (repair)")
 	plain := flag.Bool("plain", false, "без цветового оформления")
 	flag.Parse()
 	if *plain {
 		colorful = false
+	}
+	if *mode == "knowledge" {
+		knowledgeUI()
+		return nil
 	}
 	g, e := selectGame(*game)
 	if e != nil {
@@ -462,6 +470,8 @@ func run() error {
 	}
 	t := targetFrom(*target)
 	switch *mode {
+	case "repair":
+		return quickRepair(g, *logPath, *out, *interactive)
 	case "logs":
 		return logsUI(g, *logPath, *out, false)
 	case "conflicts":
@@ -547,6 +557,10 @@ func run() error {
 			failure(conflictUI(g, deep, out))
 		case "11":
 			failure(logsUI(g, "", "", true))
+		case "12":
+			failure(quickRepair(g, "", "", true))
+		case "13":
+			knowledgeUI()
 		case "0", "":
 			return nil
 		default:
