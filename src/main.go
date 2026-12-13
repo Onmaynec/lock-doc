@@ -7,7 +7,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -21,20 +20,23 @@ import (
 	"strings"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 const backupName = "lockdoctor-recovery"
 
 var numIndex = regexp.MustCompile(`(?i)^pak([0-9]+)_dir\.vpk$`)
 var numFile = regexp.MustCompile(`(?i)^pak([0-9]+)_(dir|[0-9]+)\.vpk$`)
 var shardFile = regexp.MustCompile(`(?i)_[0-9]{3,}\.vpk$`)
 var addonName = regexp.MustCompile(`(?i)^addons[0-9]*$`)
-var layoutPattern = regexp.MustCompile(`(?i)(panorama[\\/][a-z0-9_\\/.-]+\.(?:xml|js|css|vxml_c|vjs_c|vcss_c))`)
+var layoutPattern = regexp.MustCompile(`(?i)((?:panorama|materials|models|particles|sounds|soundevents|scripts|resource|maps|fonts|shaders)[\\/][a-z0-9_\\/ .-]+\.(?:v[a-z0-9_]+|xml|js|css|png|wav|txt|json)(?:_c)?)`)
 var libraryPattern = regexp.MustCompile(`(?i)"path"\s+"([^"]+)"`)
 var installPattern = regexp.MustCompile(`(?i)"installdir"\s+"([^"]+)"`)
 var stdin = bufio.NewReader(os.Stdin)
 
-func ask(s string) string   { fmt.Print(s); v, _ := stdin.ReadString('\n'); return strings.TrimSpace(v) }
-func yes(s string) bool     { return strings.EqualFold(ask(s+" [y/N]: "), "y") }
+func ask(s string) string { fmt.Print(s); v, _ := stdin.ReadString('\n'); return strings.TrimSpace(v) }
+func yes(s string) bool {
+	v := strings.ToLower(ask(s + " [д/Н]: "))
+	return v == "д" || v == "да" || v == "y" || v == "yes"
+}
 func exists(p string) bool  { _, e := os.Lstat(p); return e == nil }
 func regular(p string) bool { s, e := os.Lstat(p); return e == nil && s.Mode().IsRegular() }
 func inside(root, p string) bool {
@@ -101,18 +103,18 @@ func selectGame(g string) (string, error) {
 			for i, p := range a {
 				fmt.Printf("%d. %s\n", i+1, p)
 			}
-			n, _ := strconv.Atoi(ask("Select installation: "))
+			n, _ := strconv.Atoi(ask("Выберите установку: "))
 			if n > 0 && n <= len(a) {
 				g = a[n-1]
 			}
 		}
 	}
 	if g == "" {
-		g = ask("Deadlock installation folder (Steam > Browse local files): ")
+		g = ask("Папка Deadlock (Steam → Просмотреть локальные файлы): ")
 	}
 	g = strings.Trim(g, `"`)
 	if g == "" {
-		return "", errors.New("no game path")
+		return "", errors.New("путь к игре не указан")
 	}
 	p, e := filepath.Abs(g)
 	if e != nil {
@@ -123,7 +125,7 @@ func selectGame(g string) (string, error) {
 		return "", e
 	}
 	if !validGame(p) {
-		return "", errors.New("not a verified Windows Deadlock installation: " + p)
+		return "", errors.New("не найдена установка Deadlock для Windows: " + p)
 	}
 	return p, nil
 }
@@ -148,7 +150,7 @@ func readVPK(p string) ([]Entry, error) {
 		return nil, e
 	}
 	if h[0] != 0x55aa1234 {
-		return nil, errors.New("invalid VPK signature")
+		return nil, errors.New("неверная сигнатура VPK")
 	}
 	offset := int64(12)
 	switch h[1] {
@@ -156,10 +158,10 @@ func readVPK(p string) ([]Entry, error) {
 	case 2:
 		offset = 28
 	default:
-		return nil, fmt.Errorf("unsupported VPK version %d", h[1])
+		return nil, fmt.Errorf("неподдерживаемая версия VPK %d", h[1])
 	}
 	if h[2] == 0 || h[2] > 64*1024*1024 || int64(h[2]) > s.Size()-offset {
-		return nil, errors.New("invalid or oversized VPK tree")
+		return nil, errors.New("некорректный или слишком большой индекс VPK")
 	}
 	if _, e = f.Seek(offset, io.SeekStart); e != nil {
 		return nil, e
@@ -212,7 +214,7 @@ func readVPK(p string) ([]Entry, error) {
 				pre := int(binary.LittleEndian.Uint16(b[pos+4:]))
 				arch := binary.LittleEndian.Uint16(b[pos+6:])
 				if binary.LittleEndian.Uint16(b[pos+16:]) != 0xffff {
-					return nil, errors.New("invalid VPK entry terminator")
+					return nil, errors.New("некорректный конец записи VPK")
 				}
 				pos += 18
 				if pre > len(b)-pos {
@@ -235,13 +237,13 @@ func readVPK(p string) ([]Entry, error) {
 func targetFrom(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return "hud_health"
+		return "all"
 	}
 	if m := layoutPattern.FindString(s); m != "" {
 		s = m
 	}
 	s = strings.ToLower(strings.ReplaceAll(s, `\`, "/"))
-	for _, pair := range [][2]string{{".xml", ".vxml_c"}, {".js", ".vjs_c"}, {".css", ".vcss_c"}} {
+	for _, pair := range [][2]string{{".xml", ".vxml_c"}, {".js", ".vjs_c"}, {".css", ".vcss_c"}, {".vmdl", ".vmdl_c"}, {".vmat", ".vmat_c"}, {".vtex", ".vtex_c"}, {".vpcf", ".vpcf_c"}, {".vsnd", ".vsnd_c"}, {".vdata", ".vdata_c"}} {
 		if strings.HasSuffix(s, pair[0]) {
 			return strings.TrimSuffix(s, pair[0]) + pair[1]
 		}
@@ -256,10 +258,10 @@ func matches(path, target string) bool {
 		return strings.HasPrefix(path, "panorama/")
 	}
 	if strings.Contains(target, "/") {
-		return path == target
+		return path == target || path+"_c" == target || path == target+"_c"
 	}
 	if strings.Contains(target, ".") {
-		return filepath.Base(path) == target
+		return filepath.Base(path) == target || filepath.Base(path)+"_c" == target || filepath.Base(path) == target+"_c"
 	}
 	return strings.Contains(filepath.Base(path), target)
 }
@@ -269,16 +271,20 @@ type Hit struct {
 	Paths []string
 }
 type Result struct {
-	Hits    []Hit
-	Errors  []string
-	Scanned int
-	Gaps    []string
-	UI      int
+	Hits       []Hit
+	Errors     []string
+	Scanned    int
+	Gaps       []string
+	UI         int
+	Broken     []Hit
+	Collisions []Collision
+	Total      int
 }
 
 func scan(g, target string) Result {
 	var r Result
 	c := citadel(g)
+	owners := map[string][]string{}
 	dirs, e := os.ReadDir(c)
 	if e != nil {
 		r.Errors = append(r.Errors, e.Error())
@@ -303,12 +309,15 @@ func scan(g, target string) Result {
 			if !strings.HasSuffix(strings.ToLower(p), ".vpk") || shardFile.MatchString(d.Name()) {
 				return nil
 			}
+			r.Total++
 			if !regular(p) {
-				r.Errors = append(r.Errors, p+": nonregular or linked file skipped")
+				r.Broken = append(r.Broken, Hit{File: p})
+				r.Errors = append(r.Errors, p+": пропущен нестандартный файл или ссылка")
 				return nil
 			}
 			entries, e := readVPK(p)
 			if e != nil {
+				r.Broken = append(r.Broken, Hit{File: p})
 				r.Errors = append(r.Errors, p+": "+e.Error())
 				return nil
 			}
@@ -316,12 +325,20 @@ func scan(g, target string) Result {
 			h := Hit{File: p}
 			hasUI := false
 			checked := map[uint16]bool{}
+			bad := false
+			seenPaths := map[string]bool{}
 			for _, entry := range entries {
+				if !seenPaths[entry.Path] {
+					seenPaths[entry.Path] = true
+					k := filepath.Dir(p) + "\x00" + entry.Path
+					owners[k] = append(owners[k], p)
+				}
 				if entry.Archive != 0x7fff && !checked[entry.Archive] && strings.HasSuffix(strings.ToLower(p), "_dir.vpk") {
 					checked[entry.Archive] = true
 					shard := fmt.Sprintf("%s_%03d.vpk", p[:len(p)-8], entry.Archive)
 					if !regular(shard) {
-						r.Errors = append(r.Errors, p+": missing or linked shard "+filepath.Base(shard))
+						bad = true
+						r.Errors = append(r.Errors, p+": нет части архива или обнаружена ссылка: "+filepath.Base(shard))
 					}
 				}
 				if strings.HasPrefix(entry.Path, "panorama/") {
@@ -330,6 +347,9 @@ func scan(g, target string) Result {
 				if matches(entry.Path, target) && len(h.Paths) < 9 {
 					h.Paths = append(h.Paths, entry.Path)
 				}
+			}
+			if bad {
+				r.Broken = append(r.Broken, Hit{File: p})
 			}
 			if hasUI {
 				r.UI++
@@ -343,34 +363,31 @@ func scan(g, target string) Result {
 			r.Errors = append(r.Errors, e.Error())
 		}
 	}
-	return r
-}
-func report(g, target string, r Result) {
-	fmt.Printf("\nTarget: %s\nReadable indexes: %d | UI archives: %d | suspects: %d | read errors: %d\n", target, r.Scanned, r.UI, len(r.Hits), len(r.Errors))
-	for i, h := range r.Hits {
-		rel, _ := filepath.Rel(citadel(g), h.File)
-		fmt.Printf("[%d] %s\n", i+1, rel)
-		if target == "all" {
-			continue
+	if target == "all" {
+		seen := map[string]bool{}
+		for _, h := range r.Hits {
+			seen[h.File] = true
 		}
-		for j, p := range h.Paths {
-			if j == 8 {
-				fmt.Println("    ...")
-				break
+		for _, h := range r.Broken {
+			if !seen[h.File] {
+				r.Hits = append(r.Hits, h)
+				seen[h.File] = true
 			}
-			fmt.Println("    ", p)
 		}
 	}
-	for _, e := range r.Errors {
-		fmt.Println("READ ERROR:", e)
+	for k, v := range owners {
+		if len(v) > 1 {
+			r.Collisions = append(r.Collisions, Collision{strings.SplitN(k, "\x00", 2)[1], v})
+		}
 	}
-	for _, e := range r.Gaps {
-		fmt.Println("NUMBERING WARNING:", e)
-	}
-	if len(r.Hits) == 0 {
-		fmt.Println("No matching resource found in readable indexes. This does not rule out a mod problem.")
-	}
-	fmt.Println("A match is a suspect, not proof. Nested profiles may not be active.")
+	sort.Slice(r.Collisions, func(i, j int) bool {
+		a, b := r.Collisions[i], r.Collisions[j]
+		if a.Path == b.Path {
+			return a.Files[0] < b.Files[0]
+		}
+		return a.Path < b.Path
+	})
+	return r
 }
 
 // Numbered archives are treated as a family: index and all associated data shards.
@@ -388,20 +405,20 @@ func numbered(dir string) (map[int][]string, []int, error) {
 			continue
 		}
 		if !d.Type().IsRegular() {
-			return nil, nil, fmt.Errorf("nonregular numbered VPK: %s", d.Name())
+			return nil, nil, fmt.Errorf("нестандартный файл VPK: %s", d.Name())
 		}
 		n, e := strconv.Atoi(a[1])
 		if e != nil || n < 0 || n > 9999 {
-			return nil, nil, fmt.Errorf("unsupported VPK number: %s", d.Name())
+			return nil, nil, fmt.Errorf("неподдерживаемый номер VPK: %s", d.Name())
 		}
 		if q, ok := prefix[n]; ok && q != a[1] {
-			return nil, nil, fmt.Errorf("ambiguous prefixes for VPK %d", n)
+			return nil, nil, fmt.Errorf("неоднозначные префиксы VPK %d", n)
 		}
 		prefix[n] = a[1]
 		m[n] = append(m[n], d.Name())
 		if strings.EqualFold(a[2], "dir") {
 			if idx[n] {
-				return nil, nil, fmt.Errorf("duplicate VPK index %d", n)
+				return nil, nil, fmt.Errorf("дублирующийся индекс VPK %d", n)
 			}
 			idx[n] = true
 		}
@@ -411,13 +428,13 @@ func numbered(dir string) (map[int][]string, []int, error) {
 		if idx[n] {
 			nums = append(nums, n)
 		} else {
-			return nil, nil, fmt.Errorf("orphan VPK shards: pak%02d", n)
+			return nil, nil, fmt.Errorf("части без индекса: pak%02d", n)
 		}
 	}
 	sort.Ints(nums)
 	for i, n := range nums {
 		if n != i+1 {
-			return m, nums, fmt.Errorf("gap or nonstandard numbering: expected pak%02d, found pak%02d", i+1, n)
+			return m, nums, fmt.Errorf("пропуск нумерации: ожидался pak%02d, найден pak%02d", i+1, n)
 		}
 	}
 	return m, nums, nil
@@ -433,6 +450,9 @@ type Journal struct {
 }
 
 func plan(g, folder string, selected []string) (Journal, error) {
+	return planWithGaps(g, folder, selected, false)
+}
+func planWithGaps(g, folder string, selected []string, allowGaps bool) (Journal, error) {
 	c := citadel(g)
 	abs, e := filepath.Abs(folder)
 	if e != nil {
@@ -440,38 +460,38 @@ func plan(g, folder string, selected []string) (Journal, error) {
 	}
 	folder = abs
 	if !inside(c, folder) || folder == c {
-		return Journal{}, errors.New("folder outside citadel")
+		return Journal{}, errors.New("папка вне citadel")
 	}
 	rel, _ := filepath.Rel(c, folder)
 	parts := strings.Split(rel, string(os.PathSeparator))
 	if !addonName.MatchString(parts[0]) {
-		return Journal{}, errors.New("not an addon folder")
+		return Journal{}, errors.New("не папка addons")
 	}
 	real, e := filepath.EvalSymlinks(folder)
 	if e != nil || !strings.EqualFold(real, folder) {
-		return Journal{}, errors.New("linked or inaccessible folder; refusing changes")
+		return Journal{}, errors.New("папка недоступна или является ссылкой; изменения запрещены")
 	}
 	m, nums, e := numbered(folder)
-	if e != nil {
+	if e != nil && !(allowGaps && m != nil && len(nums) > 0) {
 		return Journal{}, e
 	}
 	skip := map[int]bool{}
 	for _, p := range selected {
 		if filepath.Dir(p) != folder {
-			return Journal{}, errors.New("select archives from one folder only")
+			return Journal{}, errors.New("выберите архивы из одной папки")
 		}
 		a := numIndex.FindStringSubmatch(filepath.Base(p))
 		if len(a) == 0 {
-			return Journal{}, errors.New("only numbered *_dir.vpk indexes can be isolated")
+			return Journal{}, errors.New("можно изолировать только пронумерованные *_dir.vpk")
 		}
 		n, _ := strconv.Atoi(a[1])
 		if len(m[n]) == 0 {
-			return Journal{}, errors.New("selected index no longer exists")
+			return Journal{}, errors.New("выбранный индекс больше не существует")
 		}
 		skip[n] = true
 	}
-	if len(skip) == 0 {
-		return Journal{}, errors.New("no selection")
+	if len(skip) == 0 && !allowGaps {
+		return Journal{}, errors.New("ничего не выбрано")
 	}
 	j := Journal{Folder: rel}
 	next := 1
@@ -511,28 +531,28 @@ func loadJournal(g string) (Journal, error) {
 	}
 	p := filepath.Join(citadel(g), j.Folder)
 	if !inside(citadel(g), p) || filepath.IsAbs(j.Folder) || j.Folder == "." {
-		return j, errors.New("invalid recovery folder")
+		return j, errors.New("некорректная папка восстановления")
 	}
 	parts := strings.Split(j.Folder, string(os.PathSeparator))
 	if !addonName.MatchString(parts[0]) || filepath.Clean(j.Folder) != j.Folder {
-		return j, errors.New("invalid recovery folder")
+		return j, errors.New("некорректная папка восстановления")
 	}
 	real, e := filepath.EvalSymlinks(p)
 	if e != nil || !strings.EqualFold(real, p) {
-		return j, errors.New("recovery folder changed or linked")
+		return j, errors.New("папка восстановления изменена или является ссылкой")
 	}
 	real, e = filepath.EvalSymlinks(b)
 	if e != nil || !strings.EqualFold(real, b) {
-		return j, errors.New("recovery backup is linked")
+		return j, errors.New("резервная папка является ссылкой")
 	}
 	seen := map[string]bool{}
 	links := map[string]bool{}
 	if len(j.Moves) == 0 {
-		return j, errors.New("empty recovery plan")
+		return j, errors.New("пустой план восстановления")
 	}
 	for _, m := range j.Moves {
 		if !numFile.MatchString(m.Original) || seen[strings.ToLower(m.Original)] || m.Link != "" && (!numFile.MatchString(m.Link) || links[strings.ToLower(m.Link)]) {
-			return j, errors.New("invalid recovery filenames")
+			return j, errors.New("некорректные имена файлов восстановления")
 		}
 		seen[strings.ToLower(m.Original)] = true
 		if m.Link != "" {
@@ -553,7 +573,7 @@ func stage(g string, j Journal) error {
 	for _, m := range j.Moves {
 		src, dst := filepath.Join(folder, m.Original), filepath.Join(b, m.Original)
 		if !regular(src) || exists(dst) {
-			return fmt.Errorf("unexpected file state: %s", src)
+			return fmt.Errorf("неожиданное состояние файла: %s", src)
 		}
 		if e := os.Rename(src, dst); e != nil {
 			return e
@@ -565,7 +585,7 @@ func stage(g string, j Journal) error {
 	for _, m := range j.Moves {
 		if m.Link != "" {
 			if e := os.Link(filepath.Join(b, m.Original), filepath.Join(folder, m.Link)); e != nil {
-				return fmt.Errorf("hardlink failed: %w", e)
+				return fmt.Errorf("не удалось создать жёсткую ссылку: %w", e)
 			}
 		}
 	}
@@ -596,7 +616,7 @@ func restore(g string) error {
 			}
 			p := filepath.Join(folder, m.Link)
 			if exists(p) && (!regular(p) || !same(p, filepath.Join(b, m.Original))) {
-				return fmt.Errorf("live VPK changed; will not overwrite: %s", p)
+				return fmt.Errorf("активный VPK изменён; перезапись запрещена: %s", p)
 			}
 		}
 		for _, m := range j.Moves {
@@ -604,7 +624,7 @@ func restore(g string) error {
 				p := filepath.Join(folder, m.Link)
 				if exists(p) {
 					if !same(p, filepath.Join(b, m.Original)) {
-						return fmt.Errorf("live VPK changed: %s", p)
+						return fmt.Errorf("активный VPK изменён: %s", p)
 					}
 					if e = os.Remove(p); e != nil {
 						return e
@@ -620,17 +640,17 @@ func restore(g string) error {
 		src, dst := filepath.Join(b, m.Original), filepath.Join(folder, m.Original)
 		if exists(src) {
 			if !regular(src) || exists(dst) {
-				return fmt.Errorf("restore conflict, originals retained: %s", dst)
+				return fmt.Errorf("конфликт отката, оригиналы сохранены: %s", dst)
 			}
 		} else if !regular(dst) {
-			return fmt.Errorf("missing original: %s", m.Original)
+			return fmt.Errorf("отсутствует оригинал: %s", m.Original)
 		}
 	}
 	for _, m := range j.Moves {
 		src, dst := filepath.Join(b, m.Original), filepath.Join(folder, m.Original)
 		if exists(src) {
 			if exists(dst) {
-				return fmt.Errorf("restore conflict: %s", dst)
+				return fmt.Errorf("конфликт отката: %s", dst)
 			}
 			if e = os.Rename(src, dst); e != nil {
 				return e
@@ -653,7 +673,7 @@ func closed() error {
 	}
 	data, e := exec.Command("tasklist", "/FO", "CSV", "/NH").Output()
 	if e != nil {
-		return fmt.Errorf("cannot check processes: %w", e)
+		return fmt.Errorf("не удалось проверить процессы: %w", e)
 	}
 	r := csv.NewReader(bytes.NewReader(data))
 	r.FieldsPerRecord = -1
@@ -667,150 +687,17 @@ func closed() error {
 		}
 		n := strings.ToLower(row[0])
 		if n == "deadlock.exe" || n == "project8.exe" || strings.Contains(n, "deadlock") && strings.Contains(n, "manager") {
-			return fmt.Errorf("close %s first", row[0])
+			return fmt.Errorf("сначала закройте %s", row[0])
 		}
 	}
 	return nil
-}
-func isolate(g string, r Result) error {
-	if exists(backup(g)) {
-		return errors.New("a recovery session exists; restore it first")
-	}
-	if len(r.Hits) == 0 {
-		return errors.New("no suspects selected")
-	}
-	s := ask("Suspect number(s), same folder (e.g. 1 or 1,2; Enter cancels): ")
-	if s == "" {
-		return nil
-	}
-	var selected []string
-	for _, v := range strings.Split(s, ",") {
-		n, e := strconv.Atoi(strings.TrimSpace(v))
-		if e != nil || n < 1 || n > len(r.Hits) {
-			return errors.New("invalid suspect number")
-		}
-		selected = append(selected, r.Hits[n-1].File)
-	}
-	j, e := plan(g, filepath.Dir(selected[0]), selected)
-	if e != nil {
-		return e
-	}
-	fmt.Printf("\nFolder: %s\nOriginal files retained: %d\n", j.Folder, len(j.Moves))
-	for _, m := range j.Moves {
-		if m.Link == "" {
-			fmt.Println("Quarantine:", m.Original)
-		}
-	}
-	fmt.Println("Retained packages will be renumbered in the same order using hardlinks. No game files or manager database are edited. Close game and mod manager; keep manager closed until restore. This is a temporary test, not a permanent manager uninstall.")
-	if !yes("Apply temporary isolation?") {
-		return nil
-	}
-	if e = closed(); e != nil {
-		return e
-	}
-	if e = stage(g, j); e != nil {
-		fmt.Println("Isolation failed:", e)
-		if er := restore(g); er != nil {
-			return fmt.Errorf("automatic rollback failed: %w; use Restore after resolving conflicts", er)
-		}
-		return errors.New("isolation failed; original files restored")
-	}
-	fmt.Println("Isolation active. Launch via Steam, not through the manager. Verify main menu AND other mods. Restore before changing mods in the manager.")
-	return nil
-}
-func run() error {
-	game := flag.String("game", "", "Deadlock installation path")
-	target := flag.String("error", "", "resource or full error message")
-	mode := flag.String("mode", "menu", "menu, scan, isolate, restore")
-	flag.Parse()
-	g, e := selectGame(*game)
-	if e != nil {
-		return e
-	}
-	fmt.Printf("LockDoctor %s | %s\n", version, g)
-	if exists(backup(g)) {
-		fmt.Println("RECOVERY SESSION EXISTS:", backup(g))
-	}
-	t := targetFrom(*target)
-	switch *mode {
-	case "scan":
-		report(g, t, scan(g, t))
-		return nil
-	case "isolate":
-		r := scan(g, t)
-		report(g, t, r)
-		return isolate(g, r)
-	case "restore":
-		if !yes("Restore original VPK filenames?") {
-			return nil
-		}
-		if e = closed(); e != nil {
-			return e
-		}
-		return restore(g)
-	case "menu":
-	default:
-		return errors.New("unknown mode")
-	}
-	for {
-		fmt.Println("\n1. Scan VPKs / find crash resource\n2. Scan and isolate suspect(s)\n3. Restore original mod files\n4. Launch Deadlock via Steam\n5. Exit")
-		choice := ask("> ")
-		switch choice {
-		case "1", "2":
-			v := ask("Resource / full fatal error (Enter = hud_health, panorama = all UI, all = all readable VPKs): ")
-			if v == "" && *target != "" {
-				v = *target
-			}
-			t = targetFrom(v)
-			if strings.EqualFold(v, "panorama") {
-				t = "panorama"
-			}
-			r := scan(g, t)
-			report(g, t, r)
-			if choice == "2" && len(r.Hits) > 0 {
-				if e = isolate(g, r); e != nil {
-					fmt.Println("ERROR:", e)
-				}
-			}
-		case "3":
-			if !exists(backup(g)) {
-				fmt.Println("No recovery session.")
-				continue
-			}
-			if yes("Restore original files?") {
-				if e = closed(); e == nil {
-					e = restore(g)
-				}
-				if e != nil {
-					fmt.Println("ERROR:", e)
-				} else {
-					fmt.Println("Original files restored.")
-				}
-			}
-		case "4":
-			if exists(backup(g)) && !exists(filepath.Join(backup(g), "active.done")) {
-				fmt.Println("Incomplete recovery session: restore before launching.")
-				continue
-			}
-			if runtime.GOOS != "windows" {
-				fmt.Println("Windows only.")
-				continue
-			}
-			if e = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", "steam://rungameid/1422450").Start(); e != nil {
-				fmt.Println("ERROR:", e)
-			}
-		case "5", "":
-			return nil
-		default:
-			fmt.Println("Unknown choice.")
-		}
-	}
 }
 func main() {
+	initConsole()
 	if e := run(); e != nil {
-		fmt.Fprintln(os.Stderr, "ERROR:", e)
+		fmt.Fprintln(os.Stderr, "Ошибка:", e)
 		if len(os.Args) == 1 {
-			ask("Press Enter to close...")
+			ask("Нажмите Enter для выхода…")
 		}
 		os.Exit(1)
 	}

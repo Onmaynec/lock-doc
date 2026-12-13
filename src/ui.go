@@ -1,0 +1,514 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type Collision struct {
+	Path  string
+	Files []string
+}
+
+var colorful bool
+
+func paint(code, s string) string {
+	if !colorful {
+		return s
+	}
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
+}
+func rule()            { fmt.Println(paint("36", strings.Repeat("─", 64))) }
+func heading(s string) { fmt.Println(); rule(); fmt.Println(paint("1;36", "  "+s)); rule() }
+func warn(s string)    { fmt.Println(paint("33", "  ! "+s)) }
+func ok(s string)      { fmt.Println(paint("32", "  + "+s)) }
+func failure(e error) {
+	if e != nil {
+		fmt.Println(paint("31", "  × Ошибка: "+e.Error()))
+	}
+}
+func relpath(g, p string) string {
+	r, e := filepath.Rel(citadel(g), p)
+	if e != nil {
+		return p
+	}
+	return r
+}
+func menu(g string) {
+	heading("L O C K D O C T O R   /   " + version)
+	fmt.Println("  Диагностика и восстановление Deadlock")
+	fmt.Println("  Игра: " + g)
+	if exists(backup(g)) {
+		warn("Есть активная или незавершённая сессия. Сначала откат (5).")
+	} else {
+		ok("Нет активной сессии восстановления")
+	}
+	fmt.Println("\n  ДИАГНОСТИКА")
+	fmt.Println("  [1] Общая проверка модов и архивов")
+	fmt.Println("  [2] Найти ресурс по тексту ошибки / имени файла")
+	fmt.Println("  [3] Пошаговый поиск мода, вызывающего вылет")
+	fmt.Println("\n  ВОССТАНОВЛЕНИЕ")
+	fmt.Println("  [4] Временно изолировать выбранные VPK")
+	fmt.Println("  [5] Откатить изменения LockDoctor")
+	fmt.Println("  [6] Временно исправить пропуски нумерации")
+	fmt.Println("  [7] Запустить Deadlock через Steam")
+	fmt.Println("  [0] Выход")
+	rule()
+}
+func report(g, target string, r Result) {
+	heading("РЕЗУЛЬТАТ ДИАГНОСТИКИ")
+	if target != "all" {
+		fmt.Println("  Ресурс: " + target)
+	}
+	fmt.Printf("  Индексы VPK:           %d / %d прочитано\n", r.Scanned, r.Total)
+	fmt.Printf("  Архивы с интерфейсом:  %d\n", r.UI)
+	fmt.Printf("  Архивы с проблемами:   %d\n", len(r.Broken))
+	fmt.Printf("  Ошибки чтения/частей:  %d\n", len(r.Errors))
+	fmt.Printf("  Пропуски/структура:    %d\n", len(r.Gaps))
+	fmt.Printf("  Пересечения ресурсов: %d (внутри отдельных папок)\n", len(r.Collisions))
+	if target != "all" {
+		fmt.Printf("  Совпадения запроса:    %d\n", len(r.Hits))
+		for i, h := range r.Hits {
+			fmt.Printf("  [%d] %s\n", i+1, relpath(g, h.File))
+			for j, p := range h.Paths {
+				if j == 8 {
+					fmt.Println("      …")
+					break
+				}
+				fmt.Println("      " + p)
+			}
+		}
+		if len(r.Hits) == 0 {
+			warn("Совпадений нет. Это не доказывает отсутствие неисправного мода.")
+		}
+	}
+	for _, s := range r.Errors {
+		warn(s)
+	}
+	for _, s := range r.Gaps {
+		warn(s)
+	}
+	if len(r.Collisions) > 0 {
+		fmt.Println("\n  Примеры пересечений (не обязательно ошибки):")
+		for i, c := range r.Collisions {
+			if i >= 10 {
+				fmt.Printf("  … ещё %d\n", len(r.Collisions)-i)
+				break
+			}
+			fmt.Println("  " + c.Path)
+			for _, p := range c.Files {
+				fmt.Println("    ↳ " + relpath(g, p))
+			}
+		}
+	}
+	fmt.Println("\n  Совпадения и пересечения — признаки для проверки, не доказательство вылета.")
+	fmt.Println("  Вложенные профили могут быть неактивны. Содержимое/CRC не проверяются.")
+}
+func launch(g string) error {
+	if exists(backup(g)) && !exists(filepath.Join(backup(g), "active.done")) {
+		return errors.New("сначала восстановите незавершённую сессию")
+	}
+	if runtime.GOOS != "windows" {
+		return errors.New("запуск поддерживается только в Windows")
+	}
+	return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", "steam://rungameid/1422450").Start()
+}
+func ensureIdle(g string) error {
+	if exists(backup(g)) {
+		return errors.New("сначала откатите предыдущую сессию (пункт 5)")
+	}
+	return closed()
+}
+func apply(g string, j Journal) error {
+	if e := ensureIdle(g); e != nil {
+		return e
+	}
+	if e := stage(g, j); e != nil {
+		if exists(backup(g)) {
+			if r := restore(g); r != nil {
+				return fmt.Errorf("изоляция: %v; откат: %w; не удаляйте резервную папку", e, r)
+			}
+		}
+		return e
+	}
+	ok("Временная раскладка создана. Оригиналы сохранены.")
+	return nil
+}
+func showPlan(j Journal) {
+	fmt.Println("  Папка: " + j.Folder)
+	n := 0
+	for _, m := range j.Moves {
+		if m.Link == "" {
+			n++
+			fmt.Println("  Отключить: " + m.Original)
+		}
+	}
+	fmt.Printf("  Файлов вне активной раскладки: %d; оригиналов сохранится: %d\n", n, len(j.Moves))
+	warn("Остальные архивы получат последовательные номера. Менеджер должен быть закрыт до отката.")
+}
+func pickHits(g string, r Result) ([]string, error) {
+	if len(r.Hits) == 0 {
+		return nil, errors.New("нет архивов для выбора")
+	}
+	for i, h := range r.Hits {
+		fmt.Printf("  [%d] %s\n", i+1, relpath(g, h.File))
+	}
+	s := ask("  Номера через запятую (Enter — отмена): ")
+	if s == "" {
+		return nil, nil
+	}
+	var out []string
+	seen := map[int]bool{}
+	for _, v := range strings.Split(s, ",") {
+		n, e := strconv.Atoi(strings.TrimSpace(v))
+		if e != nil || n < 1 || n > len(r.Hits) {
+			return nil, errors.New("некорректный номер")
+		}
+		if !seen[n] {
+			out = append(out, r.Hits[n-1].File)
+			seen[n] = true
+		}
+	}
+	return out, nil
+}
+func isolate(g string, r Result) error {
+	if e := ensureIdle(g); e != nil {
+		return e
+	}
+	p, e := pickHits(g, r)
+	if e != nil || len(p) == 0 {
+		return e
+	}
+	d := filepath.Dir(p[0])
+	j, e := plan(g, d, p)
+	if e != nil {
+		m, nums, ge := numbered(d)
+		if ge != nil && m != nil && len(nums) > 0 {
+			warn("Есть пропуски нумерации. Нормализация может активировать дополнительные моды.")
+			if !yes("  Разрешить обратимую нормализацию при изоляции?") {
+				return nil
+			}
+			j, e = planWithGaps(g, d, p, true)
+		}
+		if e != nil {
+			return e
+		}
+	}
+	showPlan(j)
+	if !yes("  Применить временную изоляцию?") {
+		return nil
+	}
+	return apply(g, j)
+}
+
+// Enumerate folders; scope selection deliberately excludes non-numbered files from tests.
+func pickFolder(g string) (string, error) {
+	var dirs []string
+	c := citadel(g)
+	d, e := os.ReadDir(c)
+	if e != nil {
+		return "", e
+	}
+	for _, x := range d {
+		if !x.IsDir() || !addonName.MatchString(x.Name()) {
+			continue
+		}
+		root := filepath.Join(c, x.Name())
+		filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				_, nums, _ := numbered(p)
+				if len(nums) > 0 {
+					dirs = append(dirs, p)
+				}
+			}
+			return nil
+		})
+	}
+	sort.Strings(dirs)
+	if len(dirs) == 0 {
+		return "", errors.New("нет папок с пронумерованными VPK")
+	}
+	for i, p := range dirs {
+		_, n, e := numbered(p)
+		s := ""
+		if e != nil {
+			s = " — " + e.Error()
+		}
+		fmt.Printf("  [%d] %s (%d архивов)%s\n", i+1, relpath(g, p), len(n), s)
+	}
+	v := ask("  Папка для теста (Enter — отмена): ")
+	if v == "" {
+		return "", nil
+	}
+	n, e := strconv.Atoi(v)
+	if e != nil || n < 1 || n > len(dirs) {
+		return "", errors.New("некорректный номер папки")
+	}
+	return dirs[n-1], nil
+}
+func repairGaps(g string) error {
+	if e := ensureIdle(g); e != nil {
+		return e
+	}
+	d, e := pickFolder(g)
+	if e != nil || d == "" {
+		return e
+	}
+	_, _, e = numbered(d)
+	if e == nil {
+		ok("Пропусков нет.")
+		return nil
+	}
+	warn("Изменение нумерации может активировать ранее не загружавшиеся моды. Это обратимый тест, не гарантированное исправление.")
+	j, e := planWithGaps(g, d, nil, true)
+	if e != nil {
+		return e
+	}
+	showPlan(j)
+	if !yes("  Временно восстановить последовательность?") {
+		return nil
+	}
+	return apply(g, j)
+}
+
+// Returns 1 = reproduces, 2 = no crash, 0 = abort. Always restore after a completed test.
+func trial(g, d string, exclude []string, allowGaps bool, label string) (int, error) {
+	heading(label)
+	j, e := planWithGaps(g, d, exclude, allowGaps)
+	if e != nil {
+		return 0, e
+	}
+	if !yes(fmt.Sprintf("  Временно отключить %d архивов и провести тест?", len(exclude))) {
+		return 0, nil
+	}
+	if e = apply(g, j); e != nil {
+		return 0, e
+	}
+	if yes("  Запустить игру через Steam?") {
+		if e = launch(g); e != nil {
+			failure(e)
+		}
+	}
+	fmt.Println("  Воспроизведите ту же ошибку, затем полностью закройте игру.")
+	var n int
+	for {
+		s := ask("  [1] Та же ошибка  [2] Ошибки нет  [0] Прервать: ")
+		if s == "1" || s == "2" || s == "0" || s == "" {
+			n, _ = strconv.Atoi(s)
+			break
+		}
+	}
+	if e = closed(); e != nil {
+		return 0, fmt.Errorf("%w; сессия сохранена, выполните откат (5)", e)
+	}
+	if e = restore(g); e != nil {
+		return 0, e
+	}
+	ok("Исходная раскладка восстановлена.")
+	return n, nil
+}
+func complement(all, keep []string) []string {
+	m := map[string]bool{}
+	for _, p := range keep {
+		m[p] = true
+	}
+	var out []string
+	for _, p := range all {
+		if !m[p] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+func guided(g string) error {
+	if e := ensureIdle(g); e != nil {
+		return e
+	}
+	heading("ПОИСК ПРИЧИНЫ ВЫЛЕТА")
+	fmt.Println("  Тестируются группы VPK из одной папки. Другие папки не меняются.")
+	warn("Проверяйте именно одну и ту же ошибку, менеджер не открывайте. Поиск не удаляет моды.")
+	d, e := pickFolder(g)
+	if e != nil || d == "" {
+		return e
+	}
+	m, nums, e := numbered(d)
+	gap := e != nil
+	if gap {
+		if m == nil || len(nums) == 0 {
+			return e
+		}
+		warn("Есть пропуски. Тесты будут временно нормализовать номера; это может изменить загрузку модов.")
+		if !yes("  Согласны на обратимую нормализацию в каждом тесте?") {
+			return nil
+		}
+	}
+	var all []string
+	for _, n := range nums {
+		for _, name := range m[n] {
+			if numIndex.MatchString(name) {
+				all = append(all, filepath.Join(d, name))
+			}
+		}
+	}
+	if len(all) == 0 {
+		return errors.New("нет архивов")
+	}
+	// Establish normalized baseline (if needed) and verify original user-observed crash.
+	if gap {
+		n, e := trial(g, d, nil, true, "БАЗОВЫЙ ТЕСТ С НОРМАЛИЗАЦИЕЙ")
+		if e != nil {
+			return e
+		}
+		if n != 1 {
+			warn("В нормализованной раскладке ошибка не подтверждена или тест отменён. Поиск остановлен.")
+			return nil
+		}
+	} else if !yes("  Та же ошибка воспроизводится со всеми текущими модами?") {
+		return nil
+	}
+	n, e := trial(g, d, all, gap, "КОНТРОЛЬНЫЙ ТЕСТ БЕЗ АРХИВОВ ПАПКИ")
+	if e != nil {
+		return e
+	}
+	if n != 2 {
+		warn("Причина в этой группе не подтверждена. Проверьте другие папки или нестандартные моды.")
+		return nil
+	}
+	cur := all
+	for len(cur) > 1 {
+		mid := len(cur) / 2
+		left, right := cur[:mid], cur[mid:]
+		n, e = trial(g, d, complement(all, left), gap, fmt.Sprintf("ТЕСТ ГРУППЫ A: %d из %d", len(left), len(all)))
+		if e != nil {
+			return e
+		}
+		if n == 0 {
+			return nil
+		}
+		if n == 1 {
+			cur = left
+			continue
+		}
+		n, e = trial(g, d, complement(all, right), gap, fmt.Sprintf("ТЕСТ ГРУППЫ B: %d из %d", len(right), len(all)))
+		if e != nil {
+			return e
+		}
+		if n == 0 {
+			return nil
+		}
+		if n == 1 {
+			cur = right
+			continue
+		}
+		warn("По отдельности обе группы работают. Возможен конфликт между модами; единственный виновник не установлен.")
+		return nil
+	}
+	heading("НАЙДЕН КАНДИДАТ")
+	fmt.Println("  " + relpath(g, cur[0]))
+	n, e = trial(g, d, cur, gap, "ФИНАЛЬНАЯ ПРОВЕРКА: ВСЕ КРОМЕ КАНДИДАТА")
+	if e != nil {
+		return e
+	}
+	if n == 2 {
+		ok("По вашим тестам отключение этого архива устраняет ошибку. Все оригиналы возвращены.")
+		fmt.Println("  Отключите соответствующий мод в менеджере. Имя мода может отличаться от имени VPK.")
+	} else if n == 1 {
+		warn("Одного отключения недостаточно: возможны другие неисправные моды или конфликты.")
+	}
+	return nil
+}
+func run() error {
+	game := flag.String("game", "", "путь к папке Deadlock")
+	target := flag.String("error", "", "ресурс или текст ошибки")
+	mode := flag.String("mode", "menu", "menu, scan, isolate, restore, guided, gaps")
+	plain := flag.Bool("plain", false, "без цветового оформления")
+	flag.Parse()
+	if *plain {
+		colorful = false
+	}
+	g, e := selectGame(*game)
+	if e != nil {
+		return e
+	}
+	t := targetFrom(*target)
+	switch *mode {
+	case "scan":
+		report(g, t, scan(g, t))
+		return nil
+	case "isolate":
+		return isolate(g, scan(g, t))
+	case "restore":
+		if yes("  Восстановить исходные файлы?") {
+			if e = closed(); e != nil {
+				return e
+			}
+			return restore(g)
+		}
+		return nil
+	case "guided":
+		return guided(g)
+	case "gaps":
+		return repairGaps(g)
+	case "menu":
+	default:
+		return errors.New("неизвестный режим")
+	}
+	for {
+		menu(g)
+		choice := ask("  Выберите действие › ")
+		switch choice {
+		case "1":
+			heading("СКАНИРОВАНИЕ ВСЕХ МОДОВ")
+			report(g, "all", scan(g, "all"))
+		case "2":
+			v := ask("  Вставьте текст ошибки, путь или имя ресурса (Enter — отмена): ")
+			if v != "" {
+				t = targetFrom(v)
+				if t == strings.ToLower(v) && strings.Contains(t, " ") && !strings.Contains(t, "/") {
+					warn("Не удалось извлечь путь ресурса. Для неизвестной ошибки используйте пункт 3.")
+				}
+				report(g, t, scan(g, t))
+			}
+		case "3":
+			failure(guided(g))
+		case "4":
+			v := ask("  Ресурс или имя (Enter — список всех архивов): ")
+			failure(isolate(g, scan(g, targetFrom(v))))
+		case "5":
+			if !exists(backup(g)) {
+				ok("Нет активной сессии.")
+			} else if yes("  Восстановить исходную раскладку?") {
+				if e = closed(); e == nil {
+					e = restore(g)
+				}
+				if e == nil {
+					ok("Исходные файлы восстановлены.")
+				} else {
+					failure(e)
+				}
+			}
+		case "6":
+			failure(repairGaps(g))
+		case "7":
+			failure(launch(g))
+		case "0", "":
+			return nil
+		default:
+			warn("Неизвестный пункт меню.")
+		}
+		if choice != "7" {
+			ask("\n  Enter — вернуться в меню…")
+		}
+	}
+}

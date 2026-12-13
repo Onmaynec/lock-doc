@@ -1,8 +1,8 @@
 # Original archive
 
-- Version: v0.1.0
-- Asset: `LockDoctor-0.1.0-win-x64.zip`
-- ZIP SHA-256: `e547372aac3fd97fdd8060148c94e08f3d43c0bdd3a07f4a940fd4f7c51b28a5`
-- EXE SHA-256: `aecf9de35c0da7e1827f6a60e18cc5135b0c08e31f45e3bf18188d6c653998f5`
+- Version: v0.2.0
+- Asset: `LockDoctor-0.2.0-win-x64.zip`
+- ZIP SHA-256: `35600832c271bbacf0340f665b154153a936f4b8f13e829f8c8a879251d3d67e`
+- EXE SHA-256: `259c5a68aab672ffd7008781e4efe2b64b92af05db85663a2d21b0a5df8881e1`
 
 Source and historical documentation are imported byte-for-byte from the original ZIP. EXE is a release asset, not a tracked source file.

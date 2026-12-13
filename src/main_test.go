@@ -139,7 +139,7 @@ func TestRestoreConflict(t *testing.T) {
 	}
 	os.Remove(p)
 	os.WriteFile(p, []byte("new"), 0600)
-	if e := restore(g); e == nil || !strings.Contains(e.Error(), "changed") {
+	if e := restore(g); e == nil || !strings.Contains(e.Error(), "изменён") {
 		t.Fatalf("%v", e)
 	}
 	b, _ := os.ReadFile(p)
@@ -153,5 +153,78 @@ func TestMissingShard(t *testing.T) {
 	r := scan(g, "hud_health")
 	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0], "pak01_003.vpk") {
 		t.Fatalf("%+v", r)
+	}
+}
+func TestDefaultAll(t *testing.T) {
+	if targetFrom("") != "all" {
+		t.Fatal("default not universal")
+	}
+	g, d := setup(t)
+	fixture(t, filepath.Join(d, "pak01_dir.vpk"), 2, "other", 0x7fff)
+	r := scan(g, targetFrom(""))
+	if r.Total != 1 || len(r.Hits) != 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+func TestGenericTarget(t *testing.T) {
+	s := targetFrom(`Error loading 'models\hero\body.vmdl'`)
+	if s != "models/hero/body.vmdl_c" || !matches(s, s) {
+		t.Fatal(s)
+	}
+}
+func TestCollisions(t *testing.T) {
+	g, d := setup(t)
+	fixture(t, filepath.Join(d, "pak01_dir.vpk"), 2, "other", 0x7fff)
+	fixture(t, filepath.Join(d, "pak02_dir.vpk"), 2, "other", 0x7fff)
+	p := filepath.Join(d, "profile")
+	os.Mkdir(p, 0700)
+	fixture(t, filepath.Join(p, "pak01_dir.vpk"), 2, "other", 0x7fff)
+	r := scan(g, "all")
+	if len(r.Collisions) != 1 || len(r.Collisions[0].Files) != 2 {
+		t.Fatalf("%+v", r)
+	}
+}
+func TestOptInGapRestore(t *testing.T) {
+	g, d := setup(t)
+	for _, n := range []string{"pak01_dir.vpk", "pak09_dir.vpk", "pak09_000.vpk"} {
+		os.WriteFile(filepath.Join(d, n), []byte(n), 0600)
+	}
+	j, e := planWithGaps(g, d, nil, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = stage(g, j); e != nil {
+		t.Fatal(e)
+	}
+	if !exists(filepath.Join(d, "pak02_000.vpk")) {
+		t.Fatal("not compacted")
+	}
+	if e = restore(g); e != nil {
+		t.Fatal(e)
+	}
+	if !exists(filepath.Join(d, "pak09_000.vpk")) || exists(filepath.Join(d, "pak02_000.vpk")) {
+		t.Fatal("not restored")
+	}
+}
+func TestComplement(t *testing.T) {
+	a := []string{"a", "b", "c"}
+	r := complement(a, []string{"b"})
+	if strings.Join(r, ",") != "a,c" {
+		t.Fatal(r)
+	}
+}
+func TestAllDisabledRestore(t *testing.T) {
+	g, d := setup(t)
+	p := filepath.Join(d, "pak01_dir.vpk")
+	os.WriteFile(p, []byte("x"), 0600)
+	j, e := plan(g, d, []string{p})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = stage(g, j); e != nil || exists(p) {
+		t.Fatal(e)
+	}
+	if e = restore(g); e != nil || !exists(p) {
+		t.Fatal(e)
 	}
 }

@@ -16,5 +16,18 @@
 --- PASS: TestRestoreConflict (0.00s)
 === RUN   TestMissingShard
 --- PASS: TestMissingShard (0.00s)
+=== RUN   TestDefaultAll
+--- PASS: TestDefaultAll (0.00s)
+=== RUN   TestGenericTarget
+--- PASS: TestGenericTarget (0.00s)
+=== RUN   TestCollisions
+--- PASS: TestCollisions (0.00s)
+=== RUN   TestOptInGapRestore
+--- PASS: TestOptInGapRestore (0.00s)
+=== RUN   TestComplement
+--- PASS: TestComplement (0.00s)
+=== RUN   TestAllDisabledRestore
+--- PASS: TestAllDisabledRestore (0.00s)
 PASS
-ok  	lockdoctor	(cached)
+ok  	lockdoctor	0.018s
+Windows x64 cross-build and go vet: OK. Real Windows/Deadlock not tested.
